@@ -1,0 +1,22 @@
+{
+  "name": "freshink-backend",
+  "version": "1.0.0",
+  "description": "Backend API for FreshInk with K-Means recommendation, fair ranking, and Apriori writer analytics",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "start:ml": "python ml_service/main.py",
+    "start:all": "node scripts/start_all.js",
+    "dev": "node --watch server.js",
+    "seed": "node scripts/seed.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "csv-parser": "^3.0.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "mongoose": "^8.9.5",
+    "multer": "^1.4.5-lts.1"
+  }
+}
+

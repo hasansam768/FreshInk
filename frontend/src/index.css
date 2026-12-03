@@ -1,0 +1,34 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-[#f4faf8] text-[#0f2926] antialiased font-sans;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+/* Custom Botanical Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #edf6f3;
+}
+::-webkit-scrollbar-thumb {
+  background: #b9dad1;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #0f6b63;
+}
+
+.botanical-gradient {
+  background: linear-gradient(135deg, #d7efe8 0%, #eef8f5 50%, #dff2ec 100%);
+}
+
+.teal-pill-gradient {
+  background: linear-gradient(135deg, #0f6b63 0%, #0d9488 100%);
+}

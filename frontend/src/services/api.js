@@ -1,0 +1,154 @@
+const API_BASE = '/api';
+
+export const api = {
+  // Books
+  getBooks: async (params = {}) => {
+    const query = new URLSearchParams(params).toString();
+    const res = await fetch(`${API_BASE}/books?${query}`);
+    return res.json();
+  },
+  getBookById: async (id) => {
+    const res = await fetch(`${API_BASE}/books/${id}`);
+    return res.json();
+  },
+  createBook: async (data) => {
+    const res = await fetch(`${API_BASE}/books`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    return res.json();
+  },
+
+  // Recommendations & Ranking
+  getPersonalizedRecommendations: async (userId) => {
+    const res = await fetch(`${API_BASE}/recommendations/personalized?user_id=${userId || 'user_1'}`);
+    return res.json();
+  },
+  getFairSpotlight: async (limit = 8) => {
+    const res = await fetch(`${API_BASE}/recommendations/spotlight?limit=${limit}`);
+    return res.json();
+  },
+  getClusterPeers: async (bookId) => {
+    const res = await fetch(`${API_BASE}/recommendations/peers/${bookId}`);
+    return res.json();
+  },
+  recalculateClusters: async () => {
+    const res = await fetch(`${API_BASE}/recommendations/recalculate`, {
+      method: 'POST',
+    });
+    return res.json();
+  },
+
+  // Users & Authentication
+  getUsers: async (limit = 20) => {
+    const res = await fetch(`${API_BASE}/users?limit=${limit}`);
+    return res.json();
+  },
+  getUserById: async (userId) => {
+    const res = await fetch(`${API_BASE}/users/${userId}`);
+    return res.json();
+  },
+  loginUser: async (userId) => {
+    const res = await fetch(`${API_BASE}/users/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: userId }),
+    });
+    return res.json();
+  },
+  registerUser: async (data) => {
+    const res = await fetch(`${API_BASE}/users/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    return res.json();
+  },
+  updateUserProfile: async (userId, data) => {
+    const res = await fetch(`${API_BASE}/users/${userId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    return res.json();
+  },
+
+  // Interactions (Priority: like > read > view)
+  recordInteraction: async (data) => {
+    const res = await fetch(`${API_BASE}/interactions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    return res.json();
+  },
+  getUserBookInteraction: async (userId, bookId) => {
+    const res = await fetch(`${API_BASE}/interactions/user/${userId}/book/${bookId}`);
+    return res.json();
+  },
+  getUserInteractions: async (userId) => {
+    const res = await fetch(`${API_BASE}/interactions/user/${userId}`);
+    return res.json();
+  },
+
+  // Writer Analytics (Apriori & Metrics)
+  getWriterAnalytics: async (timeRange = '30d') => {
+    const res = await fetch(`${API_BASE}/analytics/writer-dashboard?timeRange=${timeRange}`);
+    return res.json();
+  },
+  getMinedAssociationRules: async (params = {}) => {
+    const query = new URLSearchParams(params).toString();
+    const res = await fetch(`${API_BASE}/analytics/model-rules?${query}`);
+    return res.json();
+  },
+  getWriterComments: async (bookId = 'all') => {
+    const res = await fetch(`${API_BASE}/analytics/comments?book_id=${encodeURIComponent(bookId)}`);
+    return res.json();
+  },
+
+  // Direct ML Model Methods
+  predictCluster: async (data) => {
+    const res = await fetch(`${API_BASE}/recommendations/predict-cluster`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    return res.json();
+  },
+  getModelRecommendations: async (clusterId = 0, limit = 8) => {
+    const res = await fetch(`${API_BASE}/recommendations/model-recommendations?cluster_id=${clusterId}&limit=${limit}`);
+    return res.json();
+  },
+
+  // Data Ingestion & Dataset Stats
+  getDataStats: async () => {
+    const res = await fetch(`${API_BASE}/data/stats`);
+    return res.json();
+  },
+  importUsers: async (users) => {
+    const res = await fetch(`${API_BASE}/data/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ users }),
+    });
+    return res.json();
+  },
+  importBooks: async (books) => {
+    const res = await fetch(`${API_BASE}/data/books`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ books }),
+    });
+    return res.json();
+  },
+  importInteractions: async (interactions) => {
+    const res = await fetch(`${API_BASE}/data/interactions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ interactions }),
+    });
+    return res.json();
+  },
+};
+

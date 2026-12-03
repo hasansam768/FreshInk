@@ -1,0 +1,10 @@
+# Pinned dependencies matching the training environment for freshink ML models
+scikit-learn==1.6.1
+pandas>=2.2.0
+numpy>=1.26.0
+scipy>=1.13.0
+joblib>=1.4.0
+fastapi>=0.115.0
+uvicorn>=0.30.0
+pydantic>=2.0.0
+
