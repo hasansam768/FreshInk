@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Feather, CheckCircle2, AlertCircle } from 'lucide-react';
 import { api } from '../services/api';
 
@@ -19,6 +19,13 @@ export default function PublishStoryModal({
   const [submitting, setSubmitting] = useState(false);
   const [status, setStatus] = useState(null);
 
+  useEffect(() => {
+    if (currentUser?.user_id) {
+      setAuthor(currentUser.user_id);
+      if (currentUser.preferred_genre) setGenre(currentUser.preferred_genre);
+    }
+  }, [currentUser?.user_id]);
+
   if (!isOpen) return null;
 
   const handleSubmit = async (e) => {
@@ -34,6 +41,7 @@ export default function PublishStoryModal({
       const res = await api.createBook({
         title: title.trim(),
         author: (author || currentUser?.user_id || 'FreshInk Author').trim(),
+        author_id: currentUser?.user_id || (author || '').trim(),
         genre,
         description: description.trim() || chapterContent.trim().slice(0, 160),
         cover_image:

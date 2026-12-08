@@ -2,22 +2,28 @@ import React, { useState, useEffect } from 'react';
 import { MessageSquare, Star, Sparkles, ArrowRight } from 'lucide-react';
 import { api } from '../services/api';
 
-export default function WriterComments({ searchQuery = '', onSelectBookReader }) {
+export default function WriterComments({
+  currentUser,
+  searchQuery = '',
+  onSelectBookReader,
+}) {
   const [comments, setComments] = useState([]);
   const [books, setBooks] = useState([]);
   const [selectedBookId, setSelectedBookId] = useState('all');
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    loadComments();
-  }, [selectedBookId]);
+    if (currentUser?.user_id) {
+      loadComments();
+    }
+  }, [selectedBookId, currentUser?.user_id]);
 
   const loadComments = async () => {
     setLoading(true);
     try {
       const [commentsRes, booksRes] = await Promise.all([
-        api.getWriterComments(selectedBookId),
-        api.getBooks({ limit: 100 }),
+        api.getWriterComments(selectedBookId, currentUser?.user_id),
+        api.getBooks({ limit: 100, author_id: currentUser?.user_id }),
       ]);
       if (commentsRes?.success) setComments(commentsRes.data || []);
       if (booksRes?.success) setBooks(booksRes.data || []);

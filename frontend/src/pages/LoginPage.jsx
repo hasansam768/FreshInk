@@ -15,7 +15,7 @@ import {
 import { api } from '../services/api';
 import { FreshInkLogo, BotanicalLeavesCorner } from '../components/BotanicalDecor';
 
-export default function LoginPage({ onLoginSuccess }) {
+export default function LoginPage({ currentUser, onContinueSession, onLoginSuccess }) {
   const [authTab, setAuthTab] = useState('signin'); // 'signin' | 'register'
   const [users, setUsers] = useState([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
@@ -170,6 +170,22 @@ export default function LoginPage({ onLoginSuccess }) {
                   : 'Register a profile in MongoDB to unlock personalized K-Means recommendations and writer analytics.'}
               </p>
             </div>
+
+            {currentUser && onContinueSession && (
+              <div className="p-3 rounded-xl bg-[#e6f4f0] border border-[#b9dfd4] flex items-center justify-between gap-3">
+                <span className="text-xs text-[#0f2926]">
+                  Signed in as <strong>{currentUser.user_id}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={onContinueSession}
+                  className="px-3 py-1.5 rounded-lg bg-[#0f6b63] hover:bg-[#0b524c] text-white text-xs font-semibold inline-flex items-center space-x-1"
+                >
+                  <span>Go to Home</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
 
             {error && (
               <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center space-x-2">

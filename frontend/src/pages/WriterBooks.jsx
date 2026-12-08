@@ -4,6 +4,7 @@ import { api } from '../services/api';
 import { formatDaysAgo } from '../components/BotanicalDecor';
 
 export default function WriterBooks({
+  currentUser,
   searchQuery = '',
   onSelectBookAnalytics,
   onSelectBookReader,
@@ -15,13 +16,18 @@ export default function WriterBooks({
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    loadBooks();
-  }, [refreshKey]);
+    if (currentUser?.user_id) {
+      loadBooks();
+    }
+  }, [refreshKey, currentUser?.user_id]);
 
   const loadBooks = async () => {
     setLoading(true);
     try {
-      const res = await api.getBooks({ limit: 100 });
+      const res = await api.getBooks({
+        limit: 100,
+        author_id: currentUser?.user_id,
+      });
       if (res?.success) {
         setBooks(res.data || []);
       }
@@ -52,9 +58,10 @@ export default function WriterBooks({
       <div className="max-w-7xl mx-auto space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold text-[#0f2926]">Story Catalog</h1>
+            <h1 className="text-2xl font-bold text-[#0f2926]">My Stories</h1>
             <p className="text-xs text-[#5b7370] mt-0.5">
-              All {books.length} stories stored in MongoDB with live cluster and fair ranking stats
+              {books.length} {books.length === 1 ? 'story' : 'stories'} published by{' '}
+              <strong className="text-[#0f2926]">{currentUser?.user_id}</strong>
             </p>
           </div>
 
@@ -90,8 +97,27 @@ export default function WriterBooks({
             <span>Loading catalog from MongoDB...</span>
           </div>
         ) : filtered.length === 0 ? (
-          <div className="p-10 bg-white rounded-2xl border border-[#dcebe6] text-center text-xs text-[#5b7370]">
-            No stories match this filter.
+          <div className="p-10 bg-white rounded-2xl border border-dashed border-[#cce3dc] text-center space-y-3">
+            <BookOpen className="w-8 h-8 text-[#0f6b63] mx-auto opacity-60" />
+            <div className="text-sm font-bold text-[#0f2926]">
+              {books.length === 0
+                ? `No published stories yet for ${currentUser?.user_id}`
+                : 'No stories match this filter'}
+            </div>
+            <p className="text-xs text-[#5b7370] max-w-md mx-auto">
+              {books.length === 0
+                ? 'Publish your first story to track views, reads, likes, and engagement analytics here.'
+                : 'Try clearing your search or selecting a different genre.'}
+            </p>
+            {books.length === 0 && (
+              <button
+                onClick={onOpenPublishModal}
+                className="px-4 py-2 rounded-xl bg-[#0f6b63] hover:bg-[#0b524c] text-white text-xs font-semibold inline-flex items-center space-x-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Publish First Story</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

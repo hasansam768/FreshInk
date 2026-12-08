@@ -22,6 +22,11 @@ const BookSchema = new mongoose.Schema({
     type: String,
     required: true,
   },
+  author_id: {
+    type: String,
+    index: true,
+    default: '',
+  },
   genre: {
     type: String,
     required: true,

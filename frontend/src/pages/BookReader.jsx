@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Heart,
@@ -17,11 +18,13 @@ import { api } from '../services/api';
 import { formatDaysAgo } from '../components/BotanicalDecor';
 
 export default function BookReader({
-  bookId = 'b2',
+  bookId: propBookId = 'b2',
   currentUser,
   onSelectBook,
   onBack,
 }) {
+  const { bookId: paramBookId } = useParams();
+  const bookId = paramBookId || propBookId || 'b2';
   const [book, setBook] = useState(null);
   const [clusterPeers, setClusterPeers] = useState([]);
   const [liked, setLiked] = useState(false);

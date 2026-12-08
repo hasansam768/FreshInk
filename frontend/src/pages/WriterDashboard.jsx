@@ -29,16 +29,18 @@ export default function WriterDashboard({
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    loadDashboardData();
-  }, [refreshKey]);
+    if (currentUser?.user_id) {
+      loadDashboardData();
+    }
+  }, [refreshKey, currentUser?.user_id]);
 
   const loadDashboardData = async () => {
     setLoading(true);
     setError(null);
     try {
       const [analyticsRes, booksRes] = await Promise.all([
-        api.getWriterAnalytics('30d'),
-        api.getBooks({ limit: 50 }),
+        api.getWriterAnalytics('30d', currentUser?.user_id),
+        api.getBooks({ limit: 50, author_id: currentUser?.user_id }),
       ]);
 
       if (analyticsRes?.success) {

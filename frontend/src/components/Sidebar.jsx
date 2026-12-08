@@ -1,4 +1,5 @@
 import React from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
 import {
   Home,
   Compass,
@@ -17,24 +18,25 @@ import { FreshInkLogo, BotanicalLeavesCorner } from './BotanicalDecor';
 
 export default function Sidebar({
   appMode,
-  currentView,
-  setCurrentView,
+  onNavigate,
   onSwitchMode,
 }) {
+  const { pathname } = useLocation();
+
   const readerNav = [
-    { id: 'reader-home', label: 'Home', icon: Home },
-    { id: 'explore', label: 'Explore Stories', icon: Compass },
-    { id: 'my-library', label: 'My Library', icon: BookMarked },
-    { id: 'profile', label: 'Profile', icon: User },
+    { path: '/home', label: 'Home', icon: Home },
+    { path: '/explore', label: 'Explore Stories', icon: Compass },
+    { path: '/library', label: 'My Library', icon: BookMarked },
+    { path: '/profile', label: 'Profile', icon: User },
   ];
 
   const writerNav = [
-    { id: 'writer-dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'writer-books', label: 'My Stories', icon: BookOpen },
-    { id: 'writer-analytics', label: 'Analytics', icon: BarChart3 },
-    { id: 'writer-insights', label: 'Apriori Insights', icon: Lightbulb },
-    { id: 'writer-comments', label: 'Comments', icon: MessageSquare },
-    { id: 'profile', label: 'Profile', icon: User },
+    { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { path: '/my-stories', label: 'My Stories', icon: BookOpen },
+    { path: '/analytics', label: 'Analytics', icon: BarChart3 },
+    { path: '/insights', label: 'Apriori Insights', icon: Lightbulb },
+    { path: '/comments', label: 'Comments', icon: MessageSquare },
+    { path: '/writer-profile', label: 'Profile', icon: User },
   ];
 
   const navItems = appMode === 'writer' ? writerNav : readerNav;
@@ -46,7 +48,7 @@ export default function Sidebar({
       <div className="space-y-6 relative z-10">
         {/* Brand Logo */}
         <button
-          onClick={() => setCurrentView(appMode === 'writer' ? 'writer-dashboard' : 'reader-home')}
+          onClick={() => onNavigate(appMode === 'writer' ? '/dashboard' : '/home')}
           className="px-1.5 pt-1 text-left w-full"
         >
           <div className="hidden md:block">
@@ -72,30 +74,39 @@ export default function Sidebar({
         <nav className="space-y-1">
           {navItems.map((item) => {
             const Icon = item.icon;
-            const isActive =
-              currentView === item.id ||
-              (item.id === 'explore' && currentView === 'book-reader' && appMode === 'reader');
+            const isReadSubroute = item.path === '/explore' && pathname.startsWith('/read/');
+            const isAnalyticsSubroute = item.path === '/analytics' && pathname.startsWith('/analytics/');
 
             return (
-              <button
-                key={item.id}
-                onClick={() => setCurrentView(item.id)}
-                className={`w-full flex items-center justify-center md:justify-start md:space-x-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${
-                  isActive
-                    ? 'bg-[#e5f4ef] text-[#0f6b63] shadow-sm'
-                    : 'text-[#5b7370] hover:text-[#0f2926] hover:bg-[#f4faf8]'
-                }`}
+              <NavLink
+                key={item.path}
+                to={item.path}
+                className={({ isActive }) => {
+                  const active = isActive || isReadSubroute || isAnalyticsSubroute;
+                  return `w-full flex items-center justify-center md:justify-start md:space-x-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${
+                    active
+                      ? 'bg-[#e5f4ef] text-[#0f6b63] shadow-sm'
+                      : 'text-[#5b7370] hover:text-[#0f2926] hover:bg-[#f4faf8]'
+                  }`;
+                }}
                 title={item.label}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#0f6b63]' : 'text-[#6c8480]'}`} />
-                <span className="hidden md:inline">{item.label}</span>
-              </button>
+                {({ isActive }) => {
+                  const active = isActive || isReadSubroute || isAnalyticsSubroute;
+                  return (
+                    <>
+                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#0f6b63]' : 'text-[#6c8480]'}`} />
+                      <span className="hidden md:inline">{item.label}</span>
+                    </>
+                  );
+                }}
+              </NavLink>
             );
           })}
         </nav>
       </div>
 
-      {/* Bottom Mode Switcher Card (Matches Reference UI) */}
+      {/* Bottom Mode Switcher Card */}
       <div className="relative z-10 pt-4">
         <div className="hidden md:block p-4 rounded-2xl bg-[#f2faf7] border border-[#d6ebe4] space-y-2.5 shadow-card">
           <div>

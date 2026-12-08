@@ -53,9 +53,9 @@ export default function ProfilePage({
       const [userRes, interRes, booksRes, recsRes, analyticsRes] = await Promise.all([
         api.getUserById(currentUser.user_id),
         api.getUserInteractions(currentUser.user_id),
-        api.getBooks({ limit: 50 }),
+        api.getBooks(appMode === 'writer' ? { limit: 50, author_id: currentUser.user_id } : { limit: 50 }),
         api.getPersonalizedRecommendations(currentUser.user_id),
-        appMode === 'writer' ? api.getWriterAnalytics('30d') : Promise.resolve(null),
+        appMode === 'writer' ? api.getWriterAnalytics('30d', currentUser.user_id) : Promise.resolve(null),
       ]);
 
       if (userRes?.success && userRes.data) {

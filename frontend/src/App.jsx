@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
 import LoginPage from './pages/LoginPage';
@@ -16,7 +17,33 @@ import DataImporterModal from './components/DataImporterModal';
 import PublishStoryModal from './components/PublishStoryModal';
 import { api } from './services/api';
 
+const VIEW_TO_PATH = {
+  'reader-home': '/home',
+  explore: '/explore',
+  'my-library': '/library',
+  'book-reader': '/read/b2',
+  profile: '/profile',
+  'writer-dashboard': '/dashboard',
+  'writer-books': '/my-stories',
+  'writer-analytics': '/analytics',
+  'writer-insights': '/insights',
+  'writer-comments': '/comments',
+  'writer-profile': '/writer-profile',
+};
+
+const WRITER_PATH_PREFIXES = [
+  '/dashboard',
+  '/my-stories',
+  '/analytics',
+  '/insights',
+  '/comments',
+  '/writer-profile',
+];
+
 export default function App() {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+
   const [currentUser, setCurrentUser] = useState(() => {
     try {
       const saved = localStorage.getItem('freshink_user');
@@ -26,16 +53,17 @@ export default function App() {
     }
   });
 
-  const [appMode, setAppMode] = useState('reader'); // 'reader' | 'writer'
-  const [currentView, setCurrentView] = useState('reader-home');
-  const [previousView, setPreviousView] = useState('reader-home');
-  const [selectedBookId, setSelectedBookId] = useState('b2');
-  const [analyticsBookId, setAnalyticsBookId] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isDataModalOpen, setIsDataModalOpen] = useState(false);
   const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
   const [dataCounts, setDataCounts] = useState({ books: 0, users: 0, interactions: 0, analytics: 0 });
   const [refreshKey, setRefreshKey] = useState(0);
+
+  // Derive active workspace mode directly from the current URL path
+  const isWriterRoute = WRITER_PATH_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+  const appMode = isWriterRoute ? 'writer' : 'reader';
 
   useEffect(() => {
     if (currentUser) {
@@ -54,13 +82,21 @@ export default function App() {
     }
   };
 
+  const navigateToView = (target) => {
+    if (!target) return;
+    if (target.startsWith('/')) {
+      navigate(target);
+      return;
+    }
+    navigate(VIEW_TO_PATH[target] || '/home');
+  };
+
   const handleLoginSuccess = (user) => {
     setCurrentUser(user);
-    setAppMode('reader');
-    setCurrentView('reader-home');
     try {
       localStorage.setItem('freshink_user', JSON.stringify(user));
     } catch {}
+    navigate('/home');
   };
 
   const handleUserUpdated = (user) => {
@@ -73,51 +109,50 @@ export default function App() {
   const handleSignOut = () => {
     setCurrentUser(null);
     setSearchQuery('');
-    setAppMode('reader');
-    setCurrentView('reader-home');
     try {
       localStorage.removeItem('freshink_user');
     } catch {}
+    navigate('/');
   };
 
   const handleSwitchMode = () => {
     if (appMode === 'reader') {
-      setAppMode('writer');
-      if (currentView !== 'profile') {
-        setCurrentView('writer-dashboard');
-      }
+      navigate(pathname === '/profile' ? '/writer-profile' : '/dashboard');
     } else {
-      setAppMode('reader');
-      if (currentView !== 'profile') {
-        setCurrentView('reader-home');
-      }
+      navigate(pathname === '/writer-profile' ? '/profile' : '/home');
     }
   };
 
   const handleSelectBookReader = (bookId) => {
-    setPreviousView(currentView);
-    setSelectedBookId(bookId);
-    setAppMode('reader');
-    setCurrentView('book-reader');
+    navigate(`/read/${bookId}`);
   };
 
   const handleSelectBookAnalytics = (bookId) => {
-    setAnalyticsBookId(bookId || 'all');
-    setAppMode('writer');
-    setCurrentView('writer-analytics');
-  };
-
-  const handleSearchSubmit = () => {
-    if (appMode === 'reader') {
-      setCurrentView('explore');
+    if (!bookId || bookId === 'all') {
+      navigate('/analytics');
     } else {
-      setCurrentView('writer-books');
+      navigate(`/analytics/${bookId}`);
     }
   };
 
-  // Unified Login Page for both Reader and Writer
+  const handleSearchSubmit = () => {
+    navigate(appMode === 'reader' ? '/explore' : '/my-stories');
+  };
+
+  // Root URL "/" and "/login" always render the unified Login Page
+  if (pathname === '/' || pathname === '/login') {
+    return (
+      <LoginPage
+        currentUser={currentUser}
+        onContinueSession={currentUser ? () => navigate('/home') : null}
+        onLoginSuccess={handleLoginSuccess}
+      />
+    );
+  }
+
+  // Require login for all application pages
   if (!currentUser) {
-    return <LoginPage onLoginSuccess={handleLoginSuccess} />;
+    return <Navigate to="/" replace />;
   }
 
   return (
@@ -125,12 +160,11 @@ export default function App() {
       {/* Left Navigation Sidebar */}
       <Sidebar
         appMode={appMode}
-        currentView={currentView}
-        setCurrentView={setCurrentView}
+        onNavigate={navigateToView}
         onSwitchMode={handleSwitchMode}
       />
 
-      {/* Right Main Area: Top Navbar + Active View */}
+      {/* Right Main Area: Top Navbar + URL-routed Views */}
       <div className="flex-1 flex flex-col overflow-hidden">
         <Navbar
           appMode={appMode}
@@ -141,99 +175,146 @@ export default function App() {
           onOpenDataModal={() => setIsDataModalOpen(true)}
           dataCounts={dataCounts}
           currentUser={currentUser}
-          onOpenProfile={() => setCurrentView('profile')}
+          onOpenProfile={() => navigate(appMode === 'writer' ? '/writer-profile' : '/profile')}
           onSignOut={handleSignOut}
         />
 
         <main className="flex-1 flex flex-col overflow-hidden">
-          {currentView === 'reader-home' && (
-            <ReaderHome
-              currentUser={currentUser}
-              searchQuery={searchQuery}
-              onSelectBook={handleSelectBookReader}
-              onNavigate={setCurrentView}
-            />
-          )}
-
-          {currentView === 'explore' && (
-            <ExploreBooks
-              searchQuery={searchQuery}
-              onSelectBook={handleSelectBookReader}
-            />
-          )}
-
-          {currentView === 'my-library' && (
-            <MyLibrary
-              currentUser={currentUser}
-              onSelectBook={handleSelectBookReader}
-              onNavigate={setCurrentView}
-            />
-          )}
-
-          {currentView === 'book-reader' && (
-            <BookReader
-              bookId={selectedBookId}
-              currentUser={currentUser}
-              onSelectBook={handleSelectBookReader}
-              onBack={() =>
-                setCurrentView(
-                  previousView && previousView !== 'book-reader' ? previousView : 'reader-home'
-                )
+          <Routes>
+            {/* Reader Mode Routes */}
+            <Route
+              path="/home"
+              element={
+                <ReaderHome
+                  currentUser={currentUser}
+                  searchQuery={searchQuery}
+                  onSelectBook={handleSelectBookReader}
+                  onNavigate={navigateToView}
+                />
               }
             />
-          )}
-
-          {currentView === 'writer-dashboard' && (
-            <WriterDashboard
-              currentUser={currentUser}
-              searchQuery={searchQuery}
-              onNavigate={setCurrentView}
-              onSelectBookAnalytics={handleSelectBookAnalytics}
-              onSelectBookReader={handleSelectBookReader}
-              onOpenPublishModal={() => setIsPublishModalOpen(true)}
-              refreshKey={refreshKey}
+            <Route
+              path="/explore"
+              element={
+                <ExploreBooks
+                  searchQuery={searchQuery}
+                  onSelectBook={handleSelectBookReader}
+                />
+              }
             />
-          )}
-
-          {currentView === 'writer-books' && (
-            <WriterBooks
-              searchQuery={searchQuery}
-              onSelectBookAnalytics={handleSelectBookAnalytics}
-              onSelectBookReader={handleSelectBookReader}
-              onOpenPublishModal={() => setIsPublishModalOpen(true)}
-              refreshKey={refreshKey}
+            <Route
+              path="/library"
+              element={
+                <MyLibrary
+                  currentUser={currentUser}
+                  onSelectBook={handleSelectBookReader}
+                  onNavigate={navigateToView}
+                />
+              }
             />
-          )}
-
-          {currentView === 'writer-analytics' && (
-            <WriterAnalytics
-              selectedBookId={analyticsBookId}
-              onSelectBook={(id) => setAnalyticsBookId(id)}
+            <Route
+              path="/read/:bookId"
+              element={
+                <BookReader
+                  currentUser={currentUser}
+                  onSelectBook={handleSelectBookReader}
+                  onBack={() => navigate(-1)}
+                />
+              }
             />
-          )}
-
-          {currentView === 'writer-insights' && (
-            <WriterInsights onNavigate={setCurrentView} />
-          )}
-
-          {currentView === 'writer-comments' && (
-            <WriterComments
-              searchQuery={searchQuery}
-              onSelectBookReader={handleSelectBookReader}
+            <Route
+              path="/profile"
+              element={
+                <ProfilePage
+                  currentUser={currentUser}
+                  appMode="reader"
+                  onSwitchMode={handleSwitchMode}
+                  onUserUpdated={handleUserUpdated}
+                  onSignOut={handleSignOut}
+                  onSelectBook={handleSelectBookReader}
+                  onNavigate={navigateToView}
+                />
+              }
             />
-          )}
 
-          {currentView === 'profile' && (
-            <ProfilePage
-              currentUser={currentUser}
-              appMode={appMode}
-              onSwitchMode={handleSwitchMode}
-              onUserUpdated={handleUserUpdated}
-              onSignOut={handleSignOut}
-              onSelectBook={handleSelectBookReader}
-              onNavigate={setCurrentView}
+            {/* Writer Mode Routes */}
+            <Route
+              path="/dashboard"
+              element={
+                <WriterDashboard
+                  currentUser={currentUser}
+                  searchQuery={searchQuery}
+                  onNavigate={navigateToView}
+                  onSelectBookAnalytics={handleSelectBookAnalytics}
+                  onSelectBookReader={handleSelectBookReader}
+                  onOpenPublishModal={() => setIsPublishModalOpen(true)}
+                  refreshKey={refreshKey}
+                />
+              }
             />
-          )}
+            <Route
+              path="/my-stories"
+              element={
+                <WriterBooks
+                  currentUser={currentUser}
+                  searchQuery={searchQuery}
+                  onSelectBookAnalytics={handleSelectBookAnalytics}
+                  onSelectBookReader={handleSelectBookReader}
+                  onOpenPublishModal={() => setIsPublishModalOpen(true)}
+                  refreshKey={refreshKey}
+                />
+              }
+            />
+            <Route
+              path="/analytics"
+              element={
+                <WriterAnalytics
+                  currentUser={currentUser}
+                  onSelectBook={handleSelectBookAnalytics}
+                />
+              }
+            />
+            <Route
+              path="/analytics/:bookId"
+              element={
+                <WriterAnalytics
+                  currentUser={currentUser}
+                  onSelectBook={handleSelectBookAnalytics}
+                />
+              }
+            />
+            <Route
+              path="/insights"
+              element={<WriterInsights onNavigate={navigateToView} />}
+            />
+            <Route
+              path="/comments"
+              element={
+                <WriterComments
+                  currentUser={currentUser}
+                  searchQuery={searchQuery}
+                  onSelectBookReader={handleSelectBookReader}
+                />
+              }
+            />
+            <Route
+              path="/writer-profile"
+              element={
+                <ProfilePage
+                  currentUser={currentUser}
+                  appMode="writer"
+                  onSwitchMode={handleSwitchMode}
+                  onUserUpdated={handleUserUpdated}
+                  onSignOut={handleSignOut}
+                  onSelectBook={handleSelectBookReader}
+                  onNavigate={navigateToView}
+                />
+              }
+            />
+
+            {/* Fallback */}
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
         </main>
       </div>
 

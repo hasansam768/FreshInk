@@ -93,8 +93,10 @@ export const api = {
   },
 
   // Writer Analytics (Apriori & Metrics)
-  getWriterAnalytics: async (timeRange = '30d') => {
-    const res = await fetch(`${API_BASE}/analytics/writer-dashboard?timeRange=${timeRange}`);
+  getWriterAnalytics: async (timeRange = '30d', authorId) => {
+    const params = new URLSearchParams({ timeRange });
+    if (authorId) params.append('author_id', authorId);
+    const res = await fetch(`${API_BASE}/analytics/writer-dashboard?${params.toString()}`);
     return res.json();
   },
   getMinedAssociationRules: async (params = {}) => {
@@ -102,8 +104,10 @@ export const api = {
     const res = await fetch(`${API_BASE}/analytics/model-rules?${query}`);
     return res.json();
   },
-  getWriterComments: async (bookId = 'all') => {
-    const res = await fetch(`${API_BASE}/analytics/comments?book_id=${encodeURIComponent(bookId)}`);
+  getWriterComments: async (bookId = 'all', authorId) => {
+    const params = new URLSearchParams({ book_id: bookId });
+    if (authorId) params.append('author_id', authorId);
+    const res = await fetch(`${API_BASE}/analytics/comments?${params.toString()}`);
     return res.json();
   },
 

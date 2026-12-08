@@ -60,6 +60,7 @@ exports.importBooks = async (req, res) => {
             book_id: String(b.book_id),
             title: b.title || 'Untitled',
             author: b.author || 'Unknown',
+            author_id: b.author_id || b.author || '',
             genre: b.genre || 'General',
             publish_date: b.publish_date ? new Date(b.publish_date) : new Date(),
             cover_image: b.cover_image || '',

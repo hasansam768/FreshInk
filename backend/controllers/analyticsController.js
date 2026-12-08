@@ -10,13 +10,25 @@ const { calculateEngagementScore, calculateDaysSincePublished } = require('../al
  */
 exports.getWriterAnalytics = async (req, res) => {
   try {
-    const { timeRange = '30d' } = req.query;
+    const { timeRange = '30d', author_id } = req.query;
 
-    // 1. Calculate overall aggregated metrics directly from DB (event log + analytics)
-    const [allInteractions, analyticsList, totalBooksCount] = await Promise.all([
-      Interaction.find().sort({ last_interaction_at: -1, createdAt: -1 }).lean(),
-      Analytics.find().lean(),
-      Book.countDocuments(),
+    // Scope books/interactions/analytics to author_id when provided
+    const bookFilter = author_id ? { author_id } : {};
+    const scopedBooks = await Book.find(bookFilter).select('book_id title chapters').lean();
+    const scopedBookIds = scopedBooks.map(b => b.book_id);
+    const totalBooksCount = scopedBooks.length;
+
+    const interactionFilter = author_id ? { book_id: { $in: scopedBookIds } } : {};
+    const analyticsFilter = author_id ? { book_id: { $in: scopedBookIds } } : {};
+
+    // 1. Calculate aggregated metrics directly from DB (event log + analytics)
+    const [allInteractions, analyticsList] = await Promise.all([
+      scopedBookIds.length > 0 || !author_id
+        ? Interaction.find(interactionFilter).sort({ last_interaction_at: -1, createdAt: -1 }).lean()
+        : Promise.resolve([]),
+      scopedBookIds.length > 0 || !author_id
+        ? Analytics.find(analyticsFilter).lean()
+        : Promise.resolve([]),
     ]);
 
     // Compute distinct user-book like states, latest user-book ratings, reads, views, and comments
@@ -162,11 +174,10 @@ exports.getWriterAnalytics = async (req, res) => {
 
     // 4. Chapter Retention across actual books & interactions
     // Compute average engagement per chapter index across published books in MongoDB
-    const booksWithChapters = await Book.find().select('book_id title chapters').lean();
-    const maxChapters = Math.max(
-      1,
-      ...booksWithChapters.map(b => (Array.isArray(b.chapters) ? b.chapters.length : 1))
-    );
+    const booksWithChapters = scopedBooks;
+    const maxChapters = booksWithChapters.length > 0
+      ? Math.max(1, ...booksWithChapters.map(b => (Array.isArray(b.chapters) ? b.chapters.length : 1)))
+      : 0;
     const dropOffRates = Array.from({ length: maxChapters }, (_, idx) => {
       const chapterNum = idx + 1;
       const booksHavingChapter = booksWithChapters.filter(
@@ -199,9 +210,7 @@ exports.getWriterAnalytics = async (req, res) => {
 
     let trendData = Array.from(dateBuckets.values()).sort((a, b) => a.label.localeCompare(b.label));
     if (trendData.length < 2 && analyticsList.length > 0) {
-      // Fall back to ordering across books by days_since_published from Analytics collection
-      const booksAll = await Book.find().select('book_id title').lean();
-      const titleMap = new Map(booksAll.map(b => [b.book_id, b.title]));
+      const titleMap = new Map(scopedBooks.map(b => [b.book_id, b.title]));
       trendData = [...analyticsList]
         .sort((a, b) => b.days_since_published - a.days_since_published)
         .map(a => ({
@@ -241,20 +250,29 @@ exports.getWriterAnalytics = async (req, res) => {
  */
 exports.getAllComments = async (req, res) => {
   try {
-    const { book_id } = req.query;
+    const { book_id, author_id } = req.query;
+
+    const bookFilter = author_id ? { author_id } : {};
+    const books = await Book.find(bookFilter).select('book_id title author author_id genre cover_image').lean();
+    const bookMap = new Map(books.map(b => [b.book_id, b]));
+    const allowedBookIds = books.map(b => b.book_id);
+
     const filter = {
       comment: { $exists: true, $nin: ['', null] },
     };
+
     if (book_id && book_id !== 'all') {
+      if (author_id && !bookMap.has(book_id)) {
+        return res.json({ success: true, count: 0, data: [] });
+      }
       filter.book_id = book_id;
+    } else if (author_id) {
+      filter.book_id = { $in: allowedBookIds };
     }
 
-    const [commentDocs, books] = await Promise.all([
-      Interaction.find(filter).sort({ last_interaction_at: -1, createdAt: -1 }).lean(),
-      Book.find().select('book_id title author genre cover_image').lean(),
-    ]);
-
-    const bookMap = new Map(books.map(b => [b.book_id, b]));
+    const commentDocs = await Interaction.find(filter)
+      .sort({ last_interaction_at: -1, createdAt: -1 })
+      .lean();
 
     const formatted = commentDocs
       .filter(c => c.comment && c.comment.trim() !== '')

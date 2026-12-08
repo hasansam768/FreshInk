@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useParams } from 'react-router-dom';
 import {
   Eye,
   Heart,
@@ -10,7 +11,13 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 
-export default function WriterAnalytics({ selectedBookId = 'all', onSelectBook }) {
+export default function WriterAnalytics({
+  currentUser,
+  selectedBookId: propBookId = 'all',
+  onSelectBook,
+}) {
+  const { bookId: paramBookId } = useParams();
+  const selectedBookId = paramBookId || propBookId || 'all';
   const [analytics, setAnalytics] = useState(null);
   const [books, setBooks] = useState([]);
   const [bookDetail, setBookDetail] = useState(null);
@@ -18,15 +25,17 @@ export default function WriterAnalytics({ selectedBookId = 'all', onSelectBook }
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    loadData();
-  }, [selectedBookId]);
+    if (currentUser?.user_id) {
+      loadData();
+    }
+  }, [selectedBookId, currentUser?.user_id]);
 
   const loadData = async () => {
     setLoading(true);
     try {
       const [analyticsRes, booksRes, detailRes] = await Promise.all([
-        api.getWriterAnalytics('30d'),
-        api.getBooks({ limit: 100 }),
+        api.getWriterAnalytics('30d', currentUser?.user_id),
+        api.getBooks({ limit: 100, author_id: currentUser?.user_id }),
         selectedBookId && selectedBookId !== 'all' ? api.getBookById(selectedBookId) : Promise.resolve(null),
       ]);
       if (analyticsRes?.success) setAnalytics(analyticsRes);

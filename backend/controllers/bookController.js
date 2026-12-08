@@ -6,8 +6,13 @@ const { calculateEngagementScore, calculateDaysSincePublished } = require('../al
 // Get all books or search/filter
 exports.getBooks = async (req, res) => {
   try {
-    const { genre, search, limit = 20, page = 1 } = req.query;
+    const { genre, search, author_id, user_id, limit = 20, page = 1 } = req.query;
     const query = {};
+
+    const ownerFilter = author_id || user_id;
+    if (ownerFilter) {
+      query.author_id = ownerFilter;
+    }
 
     if (genre && genre !== 'All') {
       query.genre = new RegExp(genre, 'i');
@@ -230,12 +235,13 @@ exports.getBookById = async (req, res) => {
 // Create a new book
 exports.createBook = async (req, res) => {
   try {
-    const { book_id, title, author, genre, publish_date, cover_image, description, chapters } = req.body;
+    const { book_id, title, author, author_id, genre, publish_date, cover_image, description, chapters } = req.body;
 
     const newBook = new Book({
       book_id: book_id || `book_${Date.now()}`,
       title,
       author,
+      author_id: author_id || author || '',
       genre,
       publish_date: publish_date || new Date(),
       cover_image,
