@@ -45,6 +45,14 @@ const BookSchema = new mongoose.Schema({
     default: '',
   },
   chapters: [ChapterSchema],
+  chapter_count: {
+    type: Number,
+    default: 1,
+  },
+  source_file_name: {
+    type: String,
+    default: '',
+  },
   created_at: {
     type: Date,
     default: Date.now,

@@ -12,10 +12,24 @@ export const api = {
     return res.json();
   },
   createBook: async (data) => {
+    const isFormData = data instanceof FormData;
     const res = await fetch(`${API_BASE}/books`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
+      ...(isFormData
+        ? { body: data }
+        : {
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data),
+          }),
+    });
+    return res.json();
+  },
+  parseStoryDocument: async (file) => {
+    const formData = new FormData();
+    formData.append('storyFile', file);
+    const res = await fetch(`${API_BASE}/books/parse-document`, {
+      method: 'POST',
+      body: formData,
     });
     return res.json();
   },

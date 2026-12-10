@@ -1,7 +1,10 @@
+const path = require('path');
+const fs = require('fs');
 const Book = require('../models/Book');
 const Analytics = require('../models/Analytics');
 const Interaction = require('../models/Interaction');
 const { calculateEngagementScore, calculateDaysSincePublished } = require('../algorithms/scoring');
+const { extractTextFromDocument, parseChaptersFromText } = require('../utils/documentParser');
 
 // Get all books or search/filter
 exports.getBooks = async (req, res) => {
@@ -107,6 +110,7 @@ exports.getBooks = async (req, res) => {
         average_rating: avgRating,
         ratings_count: latestRatings.length,
         comments_count: live ? live.commentsCount : 0,
+        chapter_count: book.chapter_count || (Array.isArray(book.chapters) ? book.chapters.length : 1),
       };
     });
 
@@ -224,6 +228,7 @@ exports.getBookById = async (req, res) => {
         average_rating: averageRating,
         rating: averageRating,
         ratings_count: latestUserRatings.length,
+        chapter_count: book.chapter_count || (Array.isArray(book.chapters) ? book.chapters.length : 1),
         comments,
       },
     });
@@ -232,33 +237,154 @@ exports.getBookById = async (req, res) => {
   }
 };
 
-// Create a new book
+// Preview chapter extraction from an uploaded .pdf, .doc, or .docx document
+exports.parseStoryDocument = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please attach a .pdf, .doc, or .docx story document.',
+      });
+    }
+
+    const rawText = await extractTextFromDocument(
+      req.file.buffer,
+      req.file.originalname,
+      req.file.mimetype
+    );
+    const parsed = parseChaptersFromText(rawText);
+
+    return res.json({
+      success: true,
+      data: {
+        fileName: req.file.originalname,
+        fileSize: req.file.size,
+        chapterCount: parsed.chapterCount,
+        chapterTitles: parsed.chapterTitles,
+        totalWords: parsed.totalWords,
+        chapters: parsed.chapters,
+      },
+    });
+  } catch (error) {
+    console.error('Document parsing error:', error);
+    return res.status(400).json({
+      success: false,
+      message: error.message || 'Failed to parse document.',
+    });
+  }
+};
+
+// Create a new book (supports multipart/form-data with storyFile + coverFile, or JSON)
 exports.createBook = async (req, res) => {
   try {
-    const { book_id, title, author, author_id, genre, publish_date, cover_image, description, chapters } = req.body;
-
-    const newBook = new Book({
-      book_id: book_id || `book_${Date.now()}`,
+    const {
+      book_id,
       title,
       author,
-      author_id: author_id || author || '',
+      author_id,
       genre,
-      publish_date: publish_date || new Date(),
+      publish_date,
       cover_image,
       description,
-      chapters: chapters || [
-        {
-          chapter_number: 1,
-          title: 'Chapter 1',
-          content: 'The first chapter begins here...',
-        },
-      ],
+      chapters,
+    } = req.body;
+
+    if (!title || !String(title).trim()) {
+      return res.status(400).json({ success: false, message: 'Story title is required.' });
+    }
+
+    // 1. Handle Cover Image (uploaded PNG/JPG or URL)
+    let finalCoverImage = cover_image ? String(cover_image).trim() : '';
+    const coverFile = req.files?.coverFile?.[0];
+    if (coverFile) {
+      const ext = path.extname(coverFile.originalname).toLowerCase();
+      const allowedImgExts = ['.png', '.jpg', '.jpeg', '.webp'];
+      if (!allowedImgExts.includes(ext)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Cover image must be a .png, .jpg, .jpeg, or .webp file.',
+        });
+      }
+      const coversDir = path.join(__dirname, '..', 'uploads', 'covers');
+      fs.mkdirSync(coversDir, { recursive: true });
+      const safeName = `${Date.now()}_${coverFile.originalname.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+      fs.writeFileSync(path.join(coversDir, safeName), coverFile.buffer);
+      finalCoverImage = `/uploads/covers/${safeName}`;
+    }
+
+    if (!finalCoverImage) {
+      finalCoverImage =
+        'https://images.unsplash.com/photo-1519681393784-d120267933ba?w=400&auto=format&fit=crop&q=80';
+    }
+
+    // 2. Handle Story Content (uploaded PDF/DOC/DOCX or submitted chapters array/JSON)
+    let parsedChapters = [];
+    let sourceFileName = '';
+    const storyFile = req.files?.storyFile?.[0];
+
+    if (storyFile) {
+      sourceFileName = storyFile.originalname;
+      const rawText = await extractTextFromDocument(
+        storyFile.buffer,
+        storyFile.originalname,
+        storyFile.mimetype
+      );
+      const parsed = parseChaptersFromText(rawText);
+      parsedChapters = parsed.chapters.map((ch) => ({
+        chapter_number: ch.chapter_number,
+        title: ch.title,
+        content: ch.content,
+      }));
+    } else if (chapters) {
+      let rawChapters = chapters;
+      if (typeof chapters === 'string') {
+        try {
+          rawChapters = JSON.parse(chapters);
+        } catch {
+          return res.status(400).json({ success: false, message: 'Invalid chapters format.' });
+        }
+      }
+      if (Array.isArray(rawChapters) && rawChapters.length > 0) {
+        parsedChapters = rawChapters.map((ch, idx) => ({
+          chapter_number: Number(ch.chapter_number) || idx + 1,
+          title: (ch.title && String(ch.title).trim()) || `Chapter ${idx + 1}`,
+          content: (ch.content && String(ch.content)) || '',
+        }));
+      }
+    }
+
+    if (parsedChapters.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please upload a story document (.pdf, .doc, .docx) or provide chapter content.',
+      });
+    }
+
+    const firstContent = parsedChapters[0]?.content || '';
+    const newBook = new Book({
+      book_id: book_id || `book_${Date.now()}`,
+      title: String(title).trim(),
+      author: (author && String(author).trim()) || author_id || 'FreshInk Author',
+      author_id: author_id || author || '',
+      genre: genre || 'Fantasy',
+      publish_date: publish_date || new Date(),
+      cover_image: finalCoverImage,
+      description: (description && String(description).trim()) || firstContent.slice(0, 180),
+      chapters: parsedChapters,
+      chapter_count: parsedChapters.length,
+      source_file_name: sourceFileName,
     });
 
     await newBook.save();
-    res.status(201).json({ success: true, data: newBook });
+    return res.status(201).json({
+      success: true,
+      data: newBook,
+      chapterCount: parsedChapters.length,
+      chapterTitles: parsedChapters.map((c) => c.title),
+    });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    console.error('Error creating book:', error);
+    return res.status(500).json({ success: false, message: error.message });
   }
 };
 

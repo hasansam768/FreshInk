@@ -13,6 +13,9 @@ import {
   Clock,
   Minus,
   Plus,
+  ChevronLeft,
+  ChevronRight,
+  List,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { formatDaysAgo } from '../components/BotanicalDecor';
@@ -260,6 +263,9 @@ export default function BookReader({
                     <span className="px-2.5 py-0.5 rounded-full bg-[#f4faf8] text-[#5b7370] border border-[#dcebe6] text-[11px] font-medium">
                       {book.cluster_name || `Cluster ${(book.cluster_id ?? 0) + 1}`}
                     </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#eef7f4] text-[#0f6b63] border border-[#cce3dc] text-[11px] font-semibold">
+                      {chapters.length} {chapters.length === 1 ? 'Chapter' : 'Chapters'}
+                    </span>
                   </div>
                   <h1 className="text-2xl md:text-3xl font-serif font-bold text-[#0f2926]">
                     {book.title}
@@ -395,24 +401,40 @@ export default function BookReader({
               id="chapter-reader-section"
               className="bg-white rounded-3xl border border-[#dcebe6] p-6 md:p-8 shadow-card space-y-5"
             >
+              {/* Chapter-by-Chapter Selector & Font Controls */}
               <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#e8f2ef]">
-                <div className="flex items-center space-x-2 flex-wrap gap-y-2">
-                  {chapters.map((ch, idx) => (
-                    <button
-                      key={ch.chapter_number || idx}
-                      onClick={() => setActiveChapterIdx(idx)}
-                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
-                        activeChapterIdx === idx
-                          ? 'bg-[#0f6b63] text-white'
-                          : 'bg-[#f4faf8] text-[#5b7370] hover:text-[#0f2926]'
-                      }`}
+                <div className="flex items-center space-x-2.5 flex-wrap gap-y-2">
+                  <div className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl bg-[#f4faf8] border border-[#dcebe6]">
+                    <List className="w-3.5 h-3.5 text-[#0f6b63] shrink-0" />
+                    <select
+                      value={activeChapterIdx}
+                      onChange={(e) => {
+                        const nextIdx = Number(e.target.value);
+                        setActiveChapterIdx(nextIdx);
+                        if (currentUser?.user_id) {
+                          api.recordInteraction({
+                            user_id: currentUser.user_id,
+                            book_id: book?.book_id || bookId,
+                            interaction_type: 'read',
+                          }).catch(() => {});
+                        }
+                      }}
+                      className="bg-transparent text-xs font-semibold text-[#0f2926] focus:outline-none max-w-[230px] sm:max-w-xs"
                     >
-                      Ch. {ch.chapter_number || idx + 1}
-                    </button>
-                  ))}
+                      {chapters.map((ch, idx) => (
+                        <option key={ch.chapter_number || idx} value={idx}>
+                          {ch.title || `Chapter ${ch.chapter_number || idx + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <span className="text-[11px] font-semibold text-[#5b7370]">
+                    Chapter {activeChapterIdx + 1} of {chapters.length}
+                  </span>
                 </div>
 
-                {/* Font Size Controls (Matches Reference UI) */}
+                {/* Font Size Controls */}
                 <div className="flex items-center space-x-2 text-xs text-[#5b7370]">
                   <span className="font-serif font-bold text-[#0f2926]">Aa</span>
                   <button
@@ -442,6 +464,52 @@ export default function BookReader({
               >
                 {currentChapter.content}
               </div>
+
+              {/* Bottom Chapter-by-Chapter Navigation */}
+              {chapters.length > 1 && (
+                <div className="pt-6 mt-6 border-t border-[#e8f2ef] flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    disabled={activeChapterIdx === 0}
+                    onClick={() => {
+                      const prevIdx = Math.max(0, activeChapterIdx - 1);
+                      setActiveChapterIdx(prevIdx);
+                      const el = document.getElementById('chapter-reader-section');
+                      if (el) el.scrollIntoView({ behavior: 'smooth' });
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-[#f4faf8] hover:bg-[#e6f4f0] disabled:opacity-40 disabled:pointer-events-none text-[#0f6b63] border border-[#dcebe6] text-xs font-semibold inline-flex items-center space-x-1.5 transition-all"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    <span>Previous Chapter</span>
+                  </button>
+
+                  <span className="text-xs font-semibold text-[#5b7370]">
+                    {activeChapterIdx + 1} / {chapters.length}
+                  </span>
+
+                  <button
+                    type="button"
+                    disabled={activeChapterIdx >= chapters.length - 1}
+                    onClick={() => {
+                      const nextIdx = Math.min(chapters.length - 1, activeChapterIdx + 1);
+                      setActiveChapterIdx(nextIdx);
+                      const el = document.getElementById('chapter-reader-section');
+                      if (el) el.scrollIntoView({ behavior: 'smooth' });
+                      if (currentUser?.user_id) {
+                        api.recordInteraction({
+                          user_id: currentUser.user_id,
+                          book_id: book?.book_id || bookId,
+                          interaction_type: 'read',
+                        }).catch(() => {});
+                      }
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-[#0f6b63] hover:bg-[#0b524c] disabled:opacity-40 disabled:pointer-events-none text-white text-xs font-semibold inline-flex items-center space-x-1.5 shadow-sm transition-all"
+                  >
+                    <span>Next Chapter</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
             </article>
 
             {/* Comments & Reader Discussion */}
