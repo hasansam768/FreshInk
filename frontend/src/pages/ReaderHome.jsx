@@ -53,7 +53,7 @@ export default function ReaderHome({
     } finally {
       setRecsLoading(false);
     }
-  }, [currentUser?.user_id]);
+  }, [currentUser?.user_id, currentUser?.preferred_genre]);
 
   const loadCatalogAndSpotlight = useCallback(async () => {
     setCatalogLoading(true);
@@ -176,7 +176,8 @@ export default function ReaderHome({
                 Recommended for You
               </h2>
               <p className="text-xs text-[#5b7370] mt-0.5">
-                Top 5 unseen books ranked by your interaction clusters and model engagement score
+                Top 5 unseen books ranked by your interaction clusters
+                {currentUser?.preferred_genre ? `, preferred genre (${currentUser.preferred_genre}),` : ''} and model engagement score
               </p>
             </div>
 
@@ -283,9 +284,22 @@ export default function ReaderHome({
                         </div>
                       </div>
 
-                      <span className="inline-block px-2 py-0.5 rounded-md bg-[#eef7f4] text-[#0f6b63] text-[10px] font-semibold mb-1.5">
-                        {book.genre}
-                      </span>
+                      <div className="flex items-center space-x-1.5 mb-1.5 flex-wrap gap-y-1">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                            book.genre_match
+                              ? 'bg-[#0f6b63] text-white'
+                              : 'bg-[#eef7f4] text-[#0f6b63]'
+                          }`}
+                        >
+                          {book.genre}
+                        </span>
+                        {book.genre_match && (
+                          <span className="text-[10px] font-semibold text-[#0f6b63]">
+                            ★ Preferred
+                          </span>
+                        )}
+                      </div>
 
                       <h3 className="text-sm font-bold text-[#0f2926] line-clamp-1 group-hover:text-[#0f6b63] transition-colors">
                         {book.title}
