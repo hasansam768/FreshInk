@@ -169,6 +169,154 @@ def predict_book_cluster(book_id=None, genre="Fantasy", user_interactions_vector
         "is_precomputed": False
     }
 
+def _parse_book_id_int(raw_id):
+    """Safely converts a MongoDB or numeric book_id (e.g. '1', 1, 'b1') to int."""
+    if raw_id is None:
+        return None
+    s = str(raw_id).strip()
+    if s.startswith("b") and s[1:].isdigit():
+        return int(s[1:])
+    if s.isdigit():
+        return int(s)
+    return None
+
+
+def recommend_books_for_user(
+    user_id,
+    interacted_book_ids=None,
+    available_book_ids=None,
+    preferred_genre=None,
+    book_genres=None,
+    limit=5,
+):
+    """
+    Ranks unseen books for a user using recommendation_model.pkl (analytics_df)
+    and the user's preferred_genre:
+    1. Find cluster_id(s) of the user's interacted books in analytics_df.
+    2. Within those clusters, prioritize unseen books matching preferred_genre
+       (sorted by engagement_score desc), then other unseen books in those
+       clusters (sorted by engagement_score desc).
+    3. If fewer than `limit` books (or user has no history), fill remaining slots
+       with unseen books matching preferred_genre (engagement_score desc), then
+       highest engagement_score unseen books overall.
+    Does not retrain or recalculate scores.
+    """
+    rec_obj = get_recommendation_model()
+    if not rec_obj:
+        raise RuntimeError("Recommendation model is not loaded.")
+
+    analytics_df = rec_obj.get("analytics_df")
+    books_df = rec_obj.get("books_df")
+    if analytics_df is None or analytics_df.empty:
+        raise RuntimeError("analytics_df is missing from recommendation_model.pkl.")
+
+    valid_df = analytics_df.dropna(subset=["cluster_id", "engagement_score"]).copy()
+    valid_df["book_id_int"] = valid_df["book_id"].astype(int)
+    valid_df["cluster_id_int"] = valid_df["cluster_id"].astype(int)
+    valid_df["engagement_score_val"] = valid_df["engagement_score"].astype(float)
+
+    norm_pref_genre = str(preferred_genre).strip().lower() if preferred_genre else ""
+    genre_lookup = {}
+    if book_genres:
+        for k, v in book_genres.items():
+            parsed_k = _parse_book_id_int(k)
+            if parsed_k is not None and v:
+                genre_lookup[parsed_k] = str(v).strip().lower()
+    elif books_df is not None and not books_df.empty:
+        for _, brow in books_df[["book_id", "genre"]].iterrows():
+            genre_lookup[int(brow["book_id"])] = str(brow["genre"]).strip().lower()
+
+    valid_df["genre_match"] = valid_df["book_id_int"].map(
+        lambda bid: bool(norm_pref_genre and genre_lookup.get(bid, "") == norm_pref_genre)
+    )
+
+    interacted_ints = {
+        parsed for parsed in (_parse_book_id_int(bid) for bid in (interacted_book_ids or [])) if parsed is not None
+    }
+
+    # Scope candidate pool to existing catalog book IDs when supplied
+    if available_book_ids is not None:
+        available_ints = {
+            parsed for parsed in (_parse_book_id_int(bid) for bid in available_book_ids) if parsed is not None
+        }
+        candidate_df = valid_df[valid_df["book_id_int"].isin(available_ints)]
+    else:
+        candidate_df = valid_df
+
+    # 1. Identify clusters of the books the user has interacted with
+    if interacted_ints:
+        interacted_rows = valid_df[valid_df["book_id_int"].isin(interacted_ints)]
+        user_clusters = sorted(interacted_rows["cluster_id_int"].unique().tolist())
+    else:
+        user_clusters = []
+
+    # Exclude all interacted books from candidates
+    unseen_df = candidate_df[~candidate_df["book_id_int"].isin(interacted_ints)]
+
+    selected = []
+    selected_ids = set()
+
+    def _append_rows(df_slice, matched_via):
+        for _, row in df_slice.iterrows():
+            if len(selected) >= limit:
+                break
+            bid = int(row["book_id_int"])
+            if bid in selected_ids:
+                continue
+            cid = int(row["cluster_id_int"])
+            selected.append({
+                "rank": len(selected) + 1,
+                "book_id": str(bid),
+                "cluster_id": cid,
+                "cluster_name": CLUSTER_NAMES.get(cid, f"Cluster {cid + 1}"),
+                "engagement_score": float(row["engagement_score_val"]),
+                "genre_match": bool(row["genre_match"]),
+                "matched_via": matched_via,
+            })
+            selected_ids.add(bid)
+
+    # 2. Within user's interacted clusters: preferred_genre first, then remaining cluster books
+    if user_clusters and not unseen_df.empty:
+        in_cluster = unseen_df[unseen_df["cluster_id_int"].isin(user_clusters)]
+        if norm_pref_genre:
+            _append_rows(
+                in_cluster[in_cluster["genre_match"]].sort_values(by="engagement_score_val", ascending=False),
+                "cluster_genre",
+            )
+        if len(selected) < limit:
+            _append_rows(
+                in_cluster[~in_cluster["book_id_int"].isin(selected_ids)].sort_values(
+                    by="engagement_score_val", ascending=False
+                ),
+                "cluster",
+            )
+
+    # 3. Fill remaining slots: preferred_genre unseen books first, then highest engagement_score unseen books
+    if len(selected) < limit and not unseen_df.empty:
+        remaining_df = unseen_df[~unseen_df["book_id_int"].isin(selected_ids)]
+        if norm_pref_genre:
+            _append_rows(
+                remaining_df[remaining_df["genre_match"]].sort_values(by="engagement_score_val", ascending=False),
+                "genre_fill",
+            )
+        if len(selected) < limit:
+            _append_rows(
+                remaining_df[~remaining_df["book_id_int"].isin(selected_ids)].sort_values(
+                    by="engagement_score_val", ascending=False
+                ),
+                "top_engagement_fill",
+            )
+
+    return {
+        "user_id": str(user_id),
+        "preferred_genre": preferred_genre or "",
+        "user_clusters": user_clusters,
+        "interacted_count": len(interacted_ints),
+        "recommended_book_ids": [item["book_id"] for item in selected],
+        "recommendations": selected,
+    }
+
+
 def get_cluster_recommendations(cluster_id=0, limit=8):
     """
     Retrieves top recommendations for a cluster from the model's precomputed analytics_df and books_df.
@@ -193,7 +341,7 @@ def get_cluster_recommendations(cluster_id=0, limit=8):
         b_id = int(row["book_id"])
         meta = meta_df.loc[b_id] if b_id in meta_df.index else None
         results.append({
-            "book_id": f"b{b_id}",
+            "book_id": str(b_id),
             "raw_book_id": b_id,
             "title": str(meta["title"]) if meta is not None else f"Story #{b_id}",
             "author": str(meta["author"]) if meta is not None else "FreshInk Author",

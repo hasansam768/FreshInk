@@ -21,7 +21,7 @@ const VIEW_TO_PATH = {
   'reader-home': '/home',
   explore: '/explore',
   'my-library': '/library',
-  'book-reader': '/read/b2',
+  'book-reader': '/read/2',
   profile: '/profile',
   'writer-dashboard': '/dashboard',
   'writer-books': '/my-stories',

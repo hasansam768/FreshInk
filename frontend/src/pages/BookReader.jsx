@@ -21,13 +21,13 @@ import { api } from '../services/api';
 import { formatDaysAgo } from '../components/BotanicalDecor';
 
 export default function BookReader({
-  bookId: propBookId = 'b2',
+  bookId: propBookId = '2',
   currentUser,
   onSelectBook,
   onBack,
 }) {
   const { bookId: paramBookId } = useParams();
-  const bookId = paramBookId || propBookId || 'b2';
+  const bookId = paramBookId || propBookId || '2';
   const [book, setBook] = useState(null);
   const [clusterPeers, setClusterPeers] = useState([]);
   const [liked, setLiked] = useState(false);

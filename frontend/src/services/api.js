@@ -36,7 +36,13 @@ export const api = {
 
   // Recommendations & Ranking
   getPersonalizedRecommendations: async (userId) => {
-    const res = await fetch(`${API_BASE}/recommendations/personalized?user_id=${userId || 'user_1'}`);
+    if (!userId) {
+      return { success: false, message: 'No logged-in user selected.' };
+    }
+    const res = await fetch(
+      `${API_BASE}/recommendations/personalized?user_id=${encodeURIComponent(userId)}&limit=5&_t=${Date.now()}`,
+      { cache: 'no-store' }
+    );
     return res.json();
   },
   getFairSpotlight: async (limit = 8) => {
@@ -88,14 +94,18 @@ export const api = {
     return res.json();
   },
 
-  // Interactions (Priority: like > read > view)
+  // Interactions (Event Log)
   recordInteraction: async (data) => {
     const res = await fetch(`${API_BASE}/interactions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
-    return res.json();
+    const json = await res.json();
+    if (json?.success && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('freshink:interaction-updated', { detail: data }));
+    }
+    return json;
   },
   getUserBookInteraction: async (userId, bookId) => {
     const res = await fetch(`${API_BASE}/interactions/user/${userId}/book/${bookId}`);

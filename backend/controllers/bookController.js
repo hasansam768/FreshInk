@@ -360,9 +360,19 @@ exports.createBook = async (req, res) => {
       });
     }
 
+    let nextBookId = book_id ? String(book_id).trim() : '';
+    if (!nextBookId) {
+      const existingIds = await Book.find().select('book_id').lean();
+      const maxNumericId = existingIds.reduce((max, b) => {
+        const n = Number(b.book_id);
+        return Number.isInteger(n) && n > max ? n : max;
+      }, 0);
+      nextBookId = String(maxNumericId + 1);
+    }
+
     const firstContent = parsedChapters[0]?.content || '';
     const newBook = new Book({
-      book_id: book_id || `book_${Date.now()}`,
+      book_id: nextBookId,
       title: String(title).trim(),
       author: (author && String(author).trim()) || author_id || 'FreshInk Author',
       author_id: author_id || author || '',

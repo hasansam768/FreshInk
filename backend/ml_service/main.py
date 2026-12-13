@@ -1,7 +1,7 @@
 import sys
 import os
 from contextlib import asynccontextmanager
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 # Ensure ml_service directory is in sys.path
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -17,6 +17,7 @@ from model_loader import (
     get_status,
     predict_book_cluster,
     get_cluster_recommendations,
+    recommend_books_for_user,
     get_association_rules
 )
 
@@ -45,9 +46,18 @@ app.add_middleware(
 # Request / Response Schemas
 # ------------------------------------------------------------------
 class PredictClusterRequest(BaseModel):
-    book_id: Optional[str] = Field(default=None, description="Optional book ID (e.g. 'b1' or '482')")
+    book_id: Optional[str] = Field(default=None, description="Optional book ID (e.g. '1' or '482')")
     genre: Optional[str] = Field(default="Fantasy", description="Book genre ('Fantasy', 'Romance', 'Sci-Fi', 'Mystery', 'Non-Fiction')")
     user_interactions_vector: Optional[List[float]] = Field(default=None, description="Optional 10,000-dim interaction vector")
+
+
+class PersonalizedRecommendationsRequest(BaseModel):
+    user_id: str = Field(..., description="Logged-in MongoDB user_id")
+    interacted_book_ids: List[str] = Field(default_factory=list, description="Book IDs the user has interacted with")
+    available_book_ids: Optional[List[str]] = Field(default=None, description="Optional catalog book IDs to filter candidates")
+    preferred_genre: Optional[str] = Field(default=None, description="User's preferred genre from MongoDB")
+    book_genres: Optional[Dict[str, str]] = Field(default=None, description="Optional map of book_id -> genre from MongoDB")
+    limit: int = Field(default=5, ge=1, le=20, description="Number of recommended books to return")
 
 # ------------------------------------------------------------------
 # Health Endpoint
@@ -70,6 +80,26 @@ def health():
 # ------------------------------------------------------------------
 # Model 1 Endpoints: Recommendation & Clustering
 # ------------------------------------------------------------------
+@app.post("/recommendations/personalized")
+def personalized_recommendations(payload: PersonalizedRecommendationsRequest):
+    """
+    Returns top N unseen book IDs ranked by the trained recommendation_model.pkl
+    based on the clusters of the user's interacted books and engagement_score.
+    """
+    try:
+        result = recommend_books_for_user(
+            user_id=payload.user_id,
+            interacted_book_ids=payload.interacted_book_ids,
+            available_book_ids=payload.available_book_ids,
+            preferred_genre=payload.preferred_genre,
+            book_genres=payload.book_genres,
+            limit=payload.limit,
+        )
+        return {"success": True, "data": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.post("/recommendations/predict-cluster")
 def predict_cluster(payload: PredictClusterRequest):
     """

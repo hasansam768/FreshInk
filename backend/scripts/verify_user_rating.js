@@ -19,7 +19,7 @@ async function runVerification() {
   console.log(`[Direct DB] Using Collection: '${collection.collectionName}'\n`);
 
   const testUserId = 'user_3';
-  const testBookId = 'b2';
+  const testBookId = '2';
 
   // 1. Initial count for user_3 and b2
   const countBefore = await collection.countDocuments({ user_id: testUserId, book_id: testBookId });
