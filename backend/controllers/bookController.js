@@ -5,6 +5,7 @@ const Analytics = require('../models/Analytics');
 const Interaction = require('../models/Interaction');
 const { calculateEngagementScore, calculateDaysSincePublished } = require('../algorithms/scoring');
 const { extractTextFromDocument, parseChaptersFromText } = require('../utils/documentParser');
+const { fetchModelBookScores } = require('../utils/mlClient');
 
 // Get all books or search/filter
 exports.getBooks = async (req, res) => {
@@ -35,13 +36,14 @@ exports.getBooks = async (req, res) => {
 
     const total = await Book.countDocuments(query);
 
-    // Attach latest engagement scores from Analytics table if available
+    // Attach latest engagement scores from recommendation_model.pkl and Analytics table
     const bookIds = books.map(b => b.book_id);
-    const [analytics, interactions] = await Promise.all([
+    const [analytics, interactions, modelScoresMap] = await Promise.all([
       Analytics.find({ book_id: { $in: bookIds } }).lean(),
       Interaction.find({ book_id: { $in: bookIds } })
         .sort({ last_interaction_at: -1, createdAt: -1 })
         .lean(),
+      fetchModelBookScores(bookIds),
     ]);
 
     const analyticsMap = new Map(analytics.map(a => [a.book_id, a]));
@@ -98,12 +100,16 @@ exports.getBooks = async (req, res) => {
       const likesCount = Math.max(distinctLikes, stats ? stats.likes_count : 0);
       const viewsCount = Math.max(live ? live.viewEvents : 0, stats ? stats.views_count : 0);
 
+      const modelScore = modelScoresMap.get(String(book.book_id));
+
       return {
         ...book,
         days_since_published: days,
-        engagement_score: stats ? stats.engagement_score : calculateEngagementScore(readsCount, likesCount, viewsCount, days),
-        cluster_id: stats ? stats.cluster_id : 0,
-        cluster_name: stats ? stats.cluster_name : 'Cohort 1',
+        engagement_score: modelScore
+          ? modelScore.engagement_score
+          : (stats ? stats.engagement_score : calculateEngagementScore(readsCount, likesCount, viewsCount, days)),
+        cluster_id: modelScore ? modelScore.cluster_id : (stats ? stats.cluster_id : 0),
+        cluster_name: modelScore ? modelScore.cluster_name : (stats ? stats.cluster_name : 'Cohort 1'),
         reads_count: readsCount,
         likes_count: likesCount,
         views_count: viewsCount,
@@ -135,7 +141,11 @@ exports.getBookById = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Book not found' });
     }
 
-    const analytics = await Analytics.findOne({ book_id: book.book_id }).lean();
+    const [analytics, modelScoresMap] = await Promise.all([
+      Analytics.findOne({ book_id: book.book_id }).lean(),
+      fetchModelBookScores([book.book_id]),
+    ]);
+    const modelScore = modelScoresMap.get(String(book.book_id));
     const days = calculateDaysSincePublished(book.publish_date);
 
     // Fetch comments and interaction stats from event log
@@ -219,9 +229,11 @@ exports.getBookById = async (req, res) => {
         chapter_title,
         chapter_content,
         days_since_published: days,
-        engagement_score: calculateEngagementScore(readsCount, likesCount, viewsCount, days),
-        cluster_id: analytics ? analytics.cluster_id : 0,
-        cluster_name: analytics ? analytics.cluster_name : 'Cohort 1',
+        engagement_score: modelScore
+          ? modelScore.engagement_score
+          : (analytics ? analytics.engagement_score : calculateEngagementScore(readsCount, likesCount, viewsCount, days)),
+        cluster_id: modelScore ? modelScore.cluster_id : (analytics ? analytics.cluster_id : 0),
+        cluster_name: modelScore ? modelScore.cluster_name : (analytics ? analytics.cluster_name : 'Cohort 1'),
         reads_count: readsCount,
         likes_count: likesCount,
         views_count: viewsCount,

@@ -169,6 +169,48 @@ def predict_book_cluster(book_id=None, genre="Fantasy", user_interactions_vector
         "is_precomputed": False
     }
 
+def get_book_scores(book_ids=None):
+    """
+    Returns exact precomputed cluster_id, cluster_name, and engagement_score
+    from recommendation_model.pkl's analytics_df for the requested book_ids.
+    """
+    rec_obj = get_recommendation_model()
+    if not rec_obj:
+        raise RuntimeError("Recommendation model is not loaded.")
+
+    analytics_df = rec_obj.get("analytics_df")
+    if analytics_df is None or analytics_df.empty:
+        raise RuntimeError("analytics_df is missing from recommendation_model.pkl.")
+
+    valid_df = analytics_df.dropna(subset=["cluster_id", "engagement_score"]).copy()
+    valid_df["book_id_int"] = valid_df["book_id"].astype(int)
+
+    if book_ids:
+        target_map = {}
+        for raw_id in book_ids:
+            parsed = _parse_book_id_int(raw_id)
+            if parsed is not None:
+                target_map[parsed] = str(raw_id)
+        filtered = valid_df[valid_df["book_id_int"].isin(target_map.keys())]
+    else:
+        target_map = {}
+        filtered = valid_df
+
+    scores = {}
+    for _, row in filtered.iterrows():
+        bid_int = int(row["book_id_int"])
+        cid = int(row["cluster_id"])
+        key = target_map.get(bid_int, str(bid_int))
+        scores[key] = {
+            "book_id": key,
+            "cluster_id": cid,
+            "cluster_name": CLUSTER_NAMES.get(cid, f"Cluster {cid + 1}"),
+            "engagement_score": float(row["engagement_score"]),
+        }
+
+    return scores
+
+
 def _parse_book_id_int(raw_id):
     """Safely converts a MongoDB or numeric book_id (e.g. '1', 1, 'b1') to int."""
     if raw_id is None:

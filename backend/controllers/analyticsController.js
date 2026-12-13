@@ -4,6 +4,7 @@ const Analytics = require('../models/Analytics');
 const User = require('../models/User');
 const Apriori = require('../algorithms/apriori');
 const { calculateEngagementScore, calculateDaysSincePublished } = require('../algorithms/scoring');
+const { fetchModelBookScores } = require('../utils/mlClient');
 
 /**
  * Get Writer Analytics Dashboard data
@@ -74,12 +75,20 @@ exports.getWriterAnalytics = async (req, res) => {
       ? Number((allLatestRatings.reduce((s, r) => s + r, 0) / allLatestRatings.length).toFixed(1))
       : 0;
 
-    // 2. Average Normalized Engagement Score across platform
+    // 2. Average Normalized Engagement Score from recommendation_model.pkl across scoped books
+    const modelScoresMap = await fetchModelBookScores(scopedBookIds);
+    const modelScores = scopedBookIds
+      .map(id => modelScoresMap.get(String(id))?.engagement_score)
+      .filter(v => v !== undefined && v !== null);
+
     let avgNormalizedScore = 0;
-    if (analyticsList.length > 0) {
+    if (modelScores.length > 0) {
+      const sum = modelScores.reduce((acc, val) => acc + Number(val), 0);
+      avgNormalizedScore = Number((sum / modelScores.length).toFixed(4));
+    } else if (analyticsList.length > 0) {
       const sum = analyticsList.reduce((acc, curr) => acc + (curr.engagement_score || 0), 0);
       avgNormalizedScore = Number((sum / analyticsList.length).toFixed(4));
-    } else {
+    } else if (totalBooksCount > 0) {
       avgNormalizedScore = calculateEngagementScore(effectiveReads, effectiveLikes, effectiveViews, 30);
     }
 

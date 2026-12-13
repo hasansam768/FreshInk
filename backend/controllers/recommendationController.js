@@ -4,6 +4,7 @@ const Analytics = require('../models/Analytics');
 const User = require('../models/User');
 const KMeans = require('../algorithms/kmeans');
 const { calculateEngagementScore, calculateDaysSincePublished } = require('../algorithms/scoring');
+const { fetchModelBookScores } = require('../utils/mlClient');
 
 /**
  * Re-runs K-Means clustering and Fair Engagement Scoring across all books and interactions
@@ -251,36 +252,41 @@ exports.getPersonalizedRecommendations = async (req, res) => {
 };
 
 /**
- * Get Fair Spotlight: Rising stories (time-normalized ranking)
+ * Get Fair Spotlight: Rising stories ranked by recommendation_model.pkl engagement_score
  */
 exports.getFairSpotlight = async (req, res) => {
   try {
-    const { limit = 8 } = req.query;
+    const limit = Number(req.query.limit) || 8;
 
-    const topAnalytics = await Analytics.find()
-      .sort({ engagement_score: -1 })
-      .limit(Number(limit))
-      .lean();
+    const [books, analyticsDocs] = await Promise.all([
+      Book.find().lean(),
+      Analytics.find().lean(),
+    ]);
 
-    const bookIds = topAnalytics.map(a => a.book_id);
-    const books = await Book.find({ book_id: { $in: bookIds } }).lean();
-    const booksMap = new Map(books.map(b => [b.book_id, b]));
+    const bookIds = books.map(b => b.book_id);
+    const modelScoresMap = await fetchModelBookScores(bookIds);
+    const analyticsMap = new Map(analyticsDocs.map(a => [String(a.book_id), a]));
 
-    const spotlight = topAnalytics
-      .map(item => {
-        const book = booksMap.get(item.book_id);
-        if (!book) return null;
+    const spotlight = books
+      .map(book => {
+        const stats = analyticsMap.get(String(book.book_id));
+        const modelScore = modelScoresMap.get(String(book.book_id));
+        const days = calculateDaysSincePublished(book.publish_date);
         return {
           ...book,
-          cluster_id: item.cluster_id,
-          engagement_score: item.engagement_score,
-          reads_count: item.reads_count,
-          likes_count: item.likes_count,
-          views_count: item.views_count,
-          days_since_published: item.days_since_published,
+          cluster_id: modelScore ? modelScore.cluster_id : (stats ? stats.cluster_id : 0),
+          cluster_name: modelScore ? modelScore.cluster_name : (stats ? stats.cluster_name : 'Cohort 1'),
+          engagement_score: modelScore
+            ? modelScore.engagement_score
+            : (stats ? stats.engagement_score : 0),
+          reads_count: stats ? stats.reads_count : 0,
+          likes_count: stats ? stats.likes_count : 0,
+          views_count: stats ? stats.views_count : 0,
+          days_since_published: days,
         };
       })
-      .filter(Boolean);
+      .sort((a, b) => (b.engagement_score || 0) - (a.engagement_score || 0))
+      .slice(0, limit);
 
     res.json({
       success: true,
@@ -298,31 +304,37 @@ exports.getClusterRecommendations = async (req, res) => {
   try {
     const { book_id } = req.params;
 
-    const bookStats = await Analytics.findOne({ book_id }).lean();
-    const clusterId = bookStats ? bookStats.cluster_id : 0;
+    const [books, analyticsDocs] = await Promise.all([
+      Book.find().lean(),
+      Analytics.find().lean(),
+    ]);
 
-    const peers = await Analytics.find({ cluster_id: clusterId, book_id: { $ne: book_id } })
-      .sort({ engagement_score: -1 })
-      .limit(6)
-      .lean();
+    const bookIds = books.map(b => b.book_id);
+    const modelScoresMap = await fetchModelBookScores(bookIds);
+    const analyticsMap = new Map(analyticsDocs.map(a => [String(a.book_id), a]));
 
-    const bookIds = peers.map(p => p.book_id);
-    const books = await Book.find({ book_id: { $in: bookIds } }).lean();
-    const booksMap = new Map(books.map(b => [b.book_id, b]));
+    const targetModel = modelScoresMap.get(String(book_id));
+    const targetAnalytics = analyticsMap.get(String(book_id));
+    const clusterId = targetModel ? targetModel.cluster_id : (targetAnalytics ? targetAnalytics.cluster_id : 0);
 
-    const recommendations = peers
-      .map(p => {
-        const book = booksMap.get(p.book_id);
-        if (!book) return null;
+    const recommendations = books
+      .filter(b => String(b.book_id) !== String(book_id))
+      .map(book => {
+        const modelScore = modelScoresMap.get(String(book.book_id));
+        const stats = analyticsMap.get(String(book.book_id));
+        const cid = modelScore ? modelScore.cluster_id : (stats ? stats.cluster_id : 0);
         return {
           ...book,
-          engagement_score: p.engagement_score,
-          likes_count: p.likes_count,
-          views_count: p.views_count,
-          cluster_id: p.cluster_id,
+          cluster_id: cid,
+          cluster_name: modelScore ? modelScore.cluster_name : (stats ? stats.cluster_name : 'Cohort 1'),
+          engagement_score: modelScore ? modelScore.engagement_score : (stats ? stats.engagement_score : 0),
+          likes_count: stats ? stats.likes_count : 0,
+          views_count: stats ? stats.views_count : 0,
         };
       })
-      .filter(Boolean);
+      .filter(b => b.cluster_id === clusterId)
+      .sort((a, b) => (b.engagement_score || 0) - (a.engagement_score || 0))
+      .slice(0, 6);
 
     res.json({
       success: true,

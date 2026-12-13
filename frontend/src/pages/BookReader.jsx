@@ -286,7 +286,7 @@ export default function BookReader({
                     <Info className="w-3 h-3" />
                   </div>
                   <div className="text-xl font-extrabold text-[#0f2926] mt-0.5">
-                    {Number(book.engagement_score ?? 0).toFixed(4)}
+                    {Number(book.engagement_score ?? 0).toFixed(3)}
                   </div>
                 </div>
               </div>

@@ -17,6 +17,7 @@ from model_loader import (
     get_status,
     predict_book_cluster,
     get_cluster_recommendations,
+    get_book_scores,
     recommend_books_for_user,
     get_association_rules
 )
@@ -59,6 +60,10 @@ class PersonalizedRecommendationsRequest(BaseModel):
     book_genres: Optional[Dict[str, str]] = Field(default=None, description="Optional map of book_id -> genre from MongoDB")
     limit: int = Field(default=5, ge=1, le=20, description="Number of recommended books to return")
 
+
+class BookScoresRequest(BaseModel):
+    book_ids: List[str] = Field(default_factory=list, description="Book IDs to retrieve model scores for")
+
 # ------------------------------------------------------------------
 # Health Endpoint
 # ------------------------------------------------------------------
@@ -80,6 +85,18 @@ def health():
 # ------------------------------------------------------------------
 # Model 1 Endpoints: Recommendation & Clustering
 # ------------------------------------------------------------------
+@app.post("/recommendations/book-scores")
+def book_scores(payload: BookScoresRequest):
+    """
+    Returns cluster_id, cluster_name, and engagement_score directly from recommendation_model.pkl.
+    """
+    try:
+        scores = get_book_scores(payload.book_ids)
+        return {"success": True, "scores": scores}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.post("/recommendations/personalized")
 def personalized_recommendations(payload: PersonalizedRecommendationsRequest):
     """

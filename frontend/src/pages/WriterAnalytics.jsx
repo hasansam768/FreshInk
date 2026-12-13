@@ -99,7 +99,7 @@ export default function WriterAnalytics({
         likes: bookDetail.likes_count || 0,
         rating: bookDetail.average_rating > 0 ? `${bookDetail.average_rating}/10` : '—',
         comments: bookDetail.comments?.length || 0,
-        score: Number(bookDetail.engagement_score || 0).toFixed(4),
+        score: Number(bookDetail.engagement_score || 0).toFixed(3),
       }
     : {
         title: 'All Platform Stories',
@@ -109,7 +109,7 @@ export default function WriterAnalytics({
         likes: analytics?.metrics?.totalLikes ?? 0,
         rating: analytics?.metrics?.avgRating > 0 ? `${analytics.metrics.avgRating}/10` : '—',
         comments: analytics?.metrics?.totalComments ?? 0,
-        score: Number(analytics?.metrics?.normalizedEngagementScore || 0).toFixed(4),
+        score: Number(analytics?.metrics?.normalizedEngagementScore || 0).toFixed(3),
       };
 
   const dropOffRates = analytics?.dropOffRates || [];
@@ -350,7 +350,7 @@ export default function WriterAnalytics({
                           </div>
                         </div>
                         <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#cce3dc] font-bold text-[#0f6b63] shrink-0">
-                          {Number(b.engagement_score || 0).toFixed(4)}
+                          {Number(b.engagement_score || 0).toFixed(3)}
                         </span>
                       </div>
                     ))}

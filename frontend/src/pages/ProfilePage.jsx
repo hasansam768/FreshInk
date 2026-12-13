@@ -309,7 +309,7 @@ export default function ProfilePage({
                 <span>Avg Fair Score</span>
               </div>
               <div className="text-2xl font-bold text-[#0f2926] mt-2">
-                {writerStats?.metrics?.normalizedEngagementScore ?? 0}
+                {Number(writerStats?.metrics?.normalizedEngagementScore || 0).toFixed(3)}
               </div>
               <p className="text-[11px] text-[#395551] mt-0.5">Time-normalized ranking</p>
             </div>
