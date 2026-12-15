@@ -2,41 +2,103 @@ const Book = require('../models/Book');
 const Interaction = require('../models/Interaction');
 const Analytics = require('../models/Analytics');
 const User = require('../models/User');
-const Apriori = require('../algorithms/apriori');
-const { calculateEngagementScore, calculateDaysSincePublished } = require('../algorithms/scoring');
+const { calculateEngagementScore } = require('../algorithms/scoring');
 const { fetchModelBookScores } = require('../utils/mlClient');
 
 /**
- * Get Writer Analytics Dashboard data
+ * Helper: Build real reader transaction itemsets from MongoDB for a set of books.
+ * Maps MongoDB user + interaction events to the exact Apriori vocabulary:
+ * Genre, YoungAdultReader (age <= 25) / AdultReader (age > 25), view, read, like, HighRating (rating >= 8).
+ */
+async function buildMongoAuthorContext(author_id) {
+  const bookFilter = author_id ? { author_id } : {};
+  const scopedBooks = await Book.find(bookFilter)
+    .select('book_id title genre chapters author_id')
+    .lean();
+
+  const scopedBookIds = scopedBooks.map(b => String(b.book_id));
+  const bookMap = new Map(scopedBooks.map(b => [String(b.book_id), b]));
+
+  const interactions =
+    scopedBookIds.length > 0 || !author_id
+      ? await Interaction.find(author_id ? { book_id: { $in: scopedBookIds } } : {})
+          .sort({ last_interaction_at: -1, createdAt: -1 })
+          .lean()
+      : [];
+
+  const readerIds = Array.from(new Set(interactions.map(i => i.user_id).filter(Boolean)));
+  const users = readerIds.length > 0 ? await User.find({ user_id: { $in: readerIds } }).lean() : [];
+  const userMap = new Map(users.map(u => [u.user_id, u]));
+
+  // Deduplicate event log per (user_id, book_id) to compute accurate latest state per reader session
+  const pairMap = new Map();
+  for (const item of interactions) {
+    const key = `${item.user_id}::${item.book_id}`;
+    if (!pairMap.has(key)) pairMap.set(key, []);
+    pairMap.get(key).push(item);
+  }
+
+  const transactions = [];
+  for (const [key, events] of pairMap.entries()) {
+    const [userId, bookId] = key.split('::');
+    const book = bookMap.get(String(bookId));
+    const user = userMap.get(userId);
+    if (!book) continue;
+
+    const items = [];
+    if (book.genre) items.push(book.genre);
+
+    if (user && typeof user.age === 'number') {
+      items.push(user.age <= 25 ? 'YoungAdultReader' : 'AdultReader');
+    }
+
+    const hasView = events.some(e => e.interaction_type === 'view');
+    const hasRead = events.some(e => ['read', 'like', 'rate'].includes(e.interaction_type));
+    const likeEvt = events.find(e => e.interaction_type === 'like' || e.interaction_type === 'unlike');
+    const hasLike = Boolean(likeEvt && likeEvt.interaction_type === 'like');
+    const ratingEvt = events.find(e => e.rating !== null && e.rating !== undefined && !isNaN(e.rating));
+    const hasHighRating = Boolean(ratingEvt && Number(ratingEvt.rating) >= 8);
+
+    if (hasView) items.push('view');
+    if (hasRead) items.push('read');
+    if (hasLike) items.push('like');
+    if (hasHighRating) items.push('HighRating');
+
+    transactions.push({
+      user_id: userId,
+      book_id: String(bookId),
+      items,
+    });
+  }
+
+  return {
+    scopedBooks,
+    scopedBookIds,
+    interactions,
+    pairMap,
+    transactions,
+  };
+}
+
+/**
+ * Get Writer Analytics Dashboard data (Author-scoped + Apriori ML Model)
  */
 exports.getWriterAnalytics = async (req, res) => {
   try {
-    const { timeRange = '30d', author_id } = req.query;
+    const { author_id } = req.query;
 
-    // Scope books/interactions/analytics to author_id when provided
-    const bookFilter = author_id ? { author_id } : {};
-    const scopedBooks = await Book.find(bookFilter).select('book_id title chapters').lean();
-    const scopedBookIds = scopedBooks.map(b => b.book_id);
+    const { scopedBooks, scopedBookIds, interactions: allInteractions, pairMap, transactions } =
+      await buildMongoAuthorContext(author_id);
     const totalBooksCount = scopedBooks.length;
 
-    const interactionFilter = author_id ? { book_id: { $in: scopedBookIds } } : {};
-    const analyticsFilter = author_id ? { book_id: { $in: scopedBookIds } } : {};
-
-    // 1. Calculate aggregated metrics directly from DB (event log + analytics)
-    const [allInteractions, analyticsList] = await Promise.all([
+    const analyticsList =
       scopedBookIds.length > 0 || !author_id
-        ? Interaction.find(interactionFilter).sort({ last_interaction_at: -1, createdAt: -1 }).lean()
-        : Promise.resolve([]),
-      scopedBookIds.length > 0 || !author_id
-        ? Analytics.find(analyticsFilter).lean()
-        : Promise.resolve([]),
-    ]);
+        ? await Analytics.find(author_id ? { book_id: { $in: scopedBookIds } } : {}).lean()
+        : [];
 
-    // Compute distinct user-book like states, latest user-book ratings, reads, views, and comments
-    const pairMap = new Map();
+    // 1. Aggregate exact metrics from MongoDB event log
     let totalViews = 0;
     let totalComments = 0;
-
     for (const item of allInteractions) {
       if (item.interaction_type === 'view') {
         totalViews += item.views_count || 1;
@@ -44,11 +106,6 @@ exports.getWriterAnalytics = async (req, res) => {
       if (item.comment && typeof item.comment === 'string' && item.comment.trim() !== '') {
         totalComments += 1;
       }
-      const key = `${item.user_id}::${item.book_id}`;
-      if (!pairMap.has(key)) {
-        pairMap.set(key, []);
-      }
-      pairMap.get(key).push(item);
     }
 
     let totalLikes = 0;
@@ -63,7 +120,6 @@ exports.getWriterAnalytics = async (req, res) => {
       if (ratingEvt) allLatestRatings.push(Number(ratingEvt.rating));
     }
 
-    // If Analytics collection holds baseline totals higher than event log (from initial dataset), include them cleanly
     const analyticsViews = analyticsList.reduce((acc, a) => acc + (a.views_count || 0), 0);
     const analyticsReads = analyticsList.reduce((acc, a) => acc + (a.reads_count || 0), 0);
     const analyticsLikes = analyticsList.reduce((acc, a) => acc + (a.likes_count || 0), 0);
@@ -92,108 +148,57 @@ exports.getWriterAnalytics = async (req, res) => {
       avgNormalizedScore = calculateEngagementScore(effectiveReads, effectiveLikes, effectiveViews, 30);
     }
 
-    // 3. Build Apriori association rules (via Python ML Service with fallback)
-    let behaviorPatterns = null;
-    let minedRules = null;
-    let actionableInsights = null;
-    let modelSource = 'internal_fallback';
+    // 3. Analyze author's MongoDB data against trained apriori_association_rules.pkl
+    let behaviorPatterns = [];
+    let minedRules = [];
+    let actionableInsights = [];
+    let databaseSummary = null;
+    let modelSource = 'apriori_unavailable';
 
     try {
       const mlUrl = process.env.ML_SERVICE_URL || 'http://localhost:5001';
-      const mlResponse = await fetch(`${mlUrl}/analytics/association-rules?limit=15`, {
-        signal: AbortSignal.timeout ? AbortSignal.timeout(3000) : undefined,
+      const mlResponse = await fetch(`${mlUrl}/analytics/author-insights`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          author_id: author_id || null,
+          books: scopedBooks.map(b => ({
+            book_id: String(b.book_id),
+            title: b.title || '',
+            genre: b.genre || '',
+          })),
+          transactions,
+          limit: 15,
+          rule_type: 'train',
+        }),
+        signal: AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined,
       });
 
       if (mlResponse.ok) {
         const mlData = await mlResponse.json();
         if (mlData.success && mlData.data) {
-          behaviorPatterns = mlData.data.behavior_patterns;
-          minedRules = mlData.data.rules;
-          actionableInsights = mlData.data.rules.slice(0, 3).map(r => `"${r.insight}"`);
+          behaviorPatterns = mlData.data.behavior_patterns || [];
+          minedRules = mlData.data.rules || [];
+          actionableInsights = mlData.data.actionable_insights || [];
+          databaseSummary = mlData.data.database_summary || null;
           modelSource = 'apriori_association_rules.pkl';
         }
       }
     } catch (mlErr) {
-      // Graceful fallback to internal transaction mining if ML service is unreachable
+      console.warn('[FreshInk] Apriori ML service unavailable:', mlErr.message);
     }
 
-    if (!behaviorPatterns || !minedRules) {
-      // Fallback calculation using internal Apriori algorithm
-      const interactions = await Interaction.find().lean();
-      const books = await Book.find().lean();
-      const users = await User.find().lean();
-
-      const bookGenreMap = new Map(books.map(b => [b.book_id, b.genre]));
-      const userFreqMap = new Map(users.map(u => [u.user_id, u.reading_frequency]));
-
-      const transactions = [];
-      for (const item of interactions) {
-        const genre = bookGenreMap.get(item.book_id) || 'Fiction';
-        const freq = userFreqMap.get(item.user_id) || 'weekly';
-
-        const transaction = [genre];
-        if (item.views_count > 0) transaction.push('View');
-        if (item.interaction_type === 'read' || item.interaction_type === 'like') transaction.push('Read');
-        if (item.interaction_type === 'like') transaction.push('Like');
-        if (item.comment) transaction.push('Comment');
-        if (item.rating && item.rating >= 8) transaction.push('HighRating');
-        if (freq === 'weekly') transaction.push('WeeklyRelease');
-        if (freq === 'daily') transaction.push('DailyReader');
-
-        transactions.push(transaction);
-      }
-
-      const apriori = new Apriori(0.02, 0.4);
-      const { rules, insights } = apriori.generateRules(transactions);
-
-      const pattern1 = rules.find(r => r.antecedent.includes('Romance') && r.consequent.includes('Like')) || {
-        confidencePercent: 84,
-        insightText: '84% of Romance readers vote after finishing full chapters',
-      };
-
-      const pattern2 = rules.find(r => r.antecedent.includes('Fantasy')) || {
-        confidencePercent: 78,
-        insightText: 'Readers of Fantasy show high loyalty on weekly chapter releases',
-      };
-
-      behaviorPatterns = [
-        {
-          id: 1,
-          description: pattern1.insightText || '84% of Romance readers vote after finishing full chapters',
-          percentage: pattern1.confidencePercent || 84,
-          color: '#2dd4bf',
-        },
-        {
-          id: 2,
-          description: pattern2.insightText || 'Readers of Fantasy show high loyalty on weekly chapter releases',
-          percentage: pattern2.confidencePercent || 78,
-          color: '#a855f7',
-        },
-      ];
-
-      actionableInsights = insights.length > 0
-        ? insights.slice(0, 3).map(i => i.insightText)
-        : [
-            '"Romance stories receive more votes after full reads."',
-            '"Higher weekly update frequency increases engagement."',
-          ];
-
-      minedRules = rules.slice(0, 8);
-    }
-
-    // 4. Chapter Retention across actual books & interactions
-    // Compute average engagement per chapter index across published books in MongoDB
-    const booksWithChapters = scopedBooks;
-    const maxChapters = booksWithChapters.length > 0
-      ? Math.max(1, ...booksWithChapters.map(b => (Array.isArray(b.chapters) ? b.chapters.length : 1)))
+    // 4. Chapter depth across scoped books
+    const maxChapters = scopedBooks.length > 0
+      ? Math.max(1, ...scopedBooks.map(b => (Array.isArray(b.chapters) ? b.chapters.length : 1)))
       : 0;
     const dropOffRates = Array.from({ length: maxChapters }, (_, idx) => {
       const chapterNum = idx + 1;
-      const booksHavingChapter = booksWithChapters.filter(
+      const booksHavingChapter = scopedBooks.filter(
         b => (Array.isArray(b.chapters) ? b.chapters.length : 1) >= chapterNum
       ).length;
-      const pct = booksWithChapters.length > 0
-        ? Math.round((booksHavingChapter / booksWithChapters.length) * 100)
+      const pct = scopedBooks.length > 0
+        ? Math.round((booksHavingChapter / scopedBooks.length) * 100)
         : 0;
       return {
         chapter: `Chapter ${chapterNum}`,
@@ -202,7 +207,7 @@ exports.getWriterAnalytics = async (req, res) => {
       };
     });
 
-    // 5. Engagement Trends Over Time built from real DB interactions grouped by date (or analytics books publish timeline)
+    // 5. Engagement Trends Over Time built from real DB interactions grouped by date
     const dateBuckets = new Map();
     for (const item of allInteractions) {
       const dt = item.last_interaction_at || item.createdAt;
@@ -243,6 +248,7 @@ exports.getWriterAnalytics = async (req, res) => {
         ratingsCount: allLatestRatings.length,
         normalizedEngagementScore: avgNormalizedScore,
       },
+      databaseSummary,
       behaviorPatterns,
       actionableInsights,
       dropOffRates,
@@ -312,21 +318,34 @@ exports.getAllComments = async (req, res) => {
 };
 
 /**
- * Direct ML Service Model Endpoint: Get association rules from trained Apriori model
+ * Direct ML Service Endpoint: Analyze author's MongoDB records using trained Apriori model
  */
 exports.getMinedAssociationRules = async (req, res) => {
   try {
-    const { genre, min_confidence, min_lift, limit, rule_type } = req.query;
+    const { author_id, genre, min_confidence, min_lift, limit, rule_type } = req.query;
     const mlUrl = process.env.ML_SERVICE_URL || 'http://localhost:5001';
 
-    const params = new URLSearchParams();
-    if (genre) params.append('genre', genre);
-    if (min_confidence) params.append('min_confidence', min_confidence);
-    if (min_lift) params.append('min_lift', min_lift);
-    if (limit) params.append('limit', limit);
-    if (rule_type) params.append('rule_type', rule_type);
+    const { scopedBooks, transactions } = await buildMongoAuthorContext(author_id);
 
-    const response = await fetch(`${mlUrl}/analytics/association-rules?${params.toString()}`);
+    const response = await fetch(`${mlUrl}/analytics/author-insights`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        author_id: author_id || null,
+        books: scopedBooks.map(b => ({
+          book_id: String(b.book_id),
+          title: b.title || '',
+          genre: b.genre || '',
+        })),
+        transactions,
+        genre: genre || null,
+        min_confidence: min_confidence ? Number(min_confidence) : 0.0,
+        min_lift: min_lift ? Number(min_lift) : 1.0,
+        limit: limit ? Number(limit) : 20,
+        rule_type: rule_type || 'train',
+      }),
+    });
+
     if (!response.ok) {
       throw new Error(`ML Service responded with HTTP ${response.status}`);
     }
@@ -340,5 +359,3 @@ exports.getMinedAssociationRules = async (req, res) => {
     });
   }
 };
-
-

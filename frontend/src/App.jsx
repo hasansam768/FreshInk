@@ -285,7 +285,13 @@ export default function App() {
             />
             <Route
               path="/insights"
-              element={<WriterInsights onNavigate={navigateToView} />}
+              element={
+                <WriterInsights
+                  currentUser={currentUser}
+                  onNavigate={navigateToView}
+                  onOpenPublishModal={() => setIsPublishModalOpen(true)}
+                />
+              }
             />
             <Route
               path="/comments"

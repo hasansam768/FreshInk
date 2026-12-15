@@ -397,12 +397,97 @@ def get_cluster_recommendations(cluster_id=0, limit=8):
 
 
 # -------------------------------------------------------------
-# Model 2 Wrapper: Apriori Association Rules
+# Model 2 Wrapper: Apriori Association Rules + Database Author Analysis
 # -------------------------------------------------------------
-def get_association_rules(genre=None, min_confidence=0.0, min_lift=1.0, limit=20, rule_type="train"):
+KNOWN_MODEL_GENRES = {"fantasy", "romance", "sci-fi", "non-fiction"}
+
+
+def _format_item_label(item):
+    mapping = {
+        "AdultReader": "Readers 26+",
+        "YoungAdultReader": "Readers 25 & under",
+        "HighRating": "Rated 8+/10",
+        "like": "Liked Story",
+        "read": "Read Story",
+        "view": "Viewed Story",
+    }
+    return mapping.get(item, item)
+
+
+def _format_reader_group(items, author_scoped=True):
+    item_set = set(items)
+    genres = [i for i in sorted(item_set) if i.lower() in KNOWN_MODEL_GENRES]
+
+    if "YoungAdultReader" in item_set and "AdultReader" not in item_set:
+        who = "younger readers (25 and under)"
+    elif "AdultReader" in item_set and "YoungAdultReader" not in item_set:
+        who = "adult readers (26+)"
+    else:
+        who = "readers"
+
+    if genres:
+        scope = "your " if author_scoped else ""
+        who = f"{who} of {scope}{'/'.join(genres)} stories"
+
+    actions = []
+    if "view" in item_set:
+        actions.append("opened a story")
+    if "read" in item_set:
+        actions.append("read a story")
+    if "HighRating" in item_set:
+        actions.append("rated a story 8+/10")
+    if "like" in item_set:
+        actions.append("liked a story")
+
+    if actions:
+        return f"{who} who {' and '.join(actions)}"
+    return who
+
+
+def _format_outcome_phrase(items):
+    item_set = set(items)
+    genres = [i for i in sorted(item_set) if i.lower() in KNOWN_MODEL_GENRES]
+    parts = []
+
+    if "YoungAdultReader" in item_set and "AdultReader" not in item_set:
+        parts.append("were younger readers (25 and under)")
+    elif "AdultReader" in item_set and "YoungAdultReader" not in item_set:
+        parts.append("were adult readers (26+)")
+
+    if genres:
+        if item_set & {"view", "read", "like", "HighRating"}:
+            parts.append(f"were reading {'/'.join(genres)}")
+        else:
+            parts.append(f"picked {'/'.join(genres)} stories")
+
+    if "view" in item_set:
+        parts.append("opened the story")
+    if "read" in item_set:
+        parts.append("read the story")
+    if "HighRating" in item_set:
+        parts.append("rated it 8+/10")
+    if "like" in item_set:
+        parts.append("liked it")
+
+    if not parts:
+        return "showed this behavior"
+    return " and ".join(parts)
+
+
+def analyze_author_insights(
+    author_id=None,
+    books=None,
+    transactions=None,
+    genre=None,
+    min_confidence=0.0,
+    min_lift=1.0,
+    limit=20,
+    rule_type="train",
+):
     """
-    Queries the mined Apriori rules, filters by genre / confidence / lift,
-    and returns structured patterns for the Writer Analytics Dashboard.
+    Combines real MongoDB author/book/reader transactions with the trained
+    apriori_association_rules.pkl model to produce database-backed insights
+    specific to each author (with zero hardcoded/default numbers or sentences).
     """
     apriori_obj = get_apriori_model()
     if not apriori_obj:
@@ -412,15 +497,72 @@ def get_association_rules(genre=None, min_confidence=0.0, min_lift=1.0, limit=20
     if df is None:
         raise ValueError(f"Rule set '{rule_type}' not found in apriori model.")
 
-    filtered = df.copy()
+    books = books or []
+    transactions = transactions or []
 
-    # Filter by minimum confidence and lift
+    # Author's own published books and genres from MongoDB
+    author_genres = sorted({str(b.get("genre", "")).strip() for b in books if b.get("genre")})
+    author_genres_lower = {g.lower() for g in author_genres}
+    book_titles_str = ", ".join(f'"{b.get("title")}"' for b in books[:3] if b.get("title"))
+
+    # If author_id was supplied and this user has not published any books yet
+    if author_id and len(books) == 0:
+        return {
+            "author_id": author_id,
+            "has_published_books": False,
+            "author_genres": [],
+            "database_summary": {
+                "books_count": 0,
+                "transactions_count": 0,
+                "unique_readers": 0,
+                "views": 0,
+                "reads": 0,
+                "likes": 0,
+                "high_ratings": 0,
+                "young_adult_readers": 0,
+                "adult_readers": 0,
+            },
+            "total_rules": 0,
+            "rules": [],
+            "behavior_patterns": [],
+            "actionable_insights": [],
+        }
+
+    # Analyze real MongoDB transactions for this author's books
+    tx_item_sets = [set(tx.get("items") or []) for tx in transactions]
+    total_tx = len(tx_item_sets)
+    unique_readers = len({tx.get("user_id") for tx in transactions if tx.get("user_id")})
+
+    item_counts = {}
+    for s in tx_item_sets:
+        for item in s:
+            item_counts[item] = item_counts.get(item, 0) + 1
+
+    views_cnt = item_counts.get("view", 0)
+    reads_cnt = item_counts.get("read", 0)
+    likes_cnt = item_counts.get("like", 0)
+    high_ratings_cnt = item_counts.get("HighRating", 0)
+    ya_cnt = item_counts.get("YoungAdultReader", 0)
+    adult_cnt = item_counts.get("AdultReader", 0)
+
+    db_summary = {
+        "books_count": len(books),
+        "transactions_count": total_tx,
+        "unique_readers": unique_readers,
+        "views": views_cnt,
+        "reads": reads_cnt,
+        "likes": likes_cnt,
+        "high_ratings": high_ratings_cnt,
+        "young_adult_readers": ya_cnt,
+        "adult_readers": adult_cnt,
+    }
+
+    filtered = df.copy()
     if min_confidence > 0:
         filtered = filtered[filtered["confidence"] >= min_confidence]
     if min_lift > 1.0:
         filtered = filtered[filtered["lift"] >= min_lift]
 
-    # Optional genre filter (e.g. antecedent or consequent contains the genre)
     if genre:
         g = genre.strip().lower()
         filtered = filtered[filtered.apply(
@@ -429,58 +571,260 @@ def get_association_rules(genre=None, min_confidence=0.0, min_lift=1.0, limit=20
             axis=1
         )]
 
-    # Sort by lift descending, then confidence descending
-    filtered = filtered.sort_values(by=["lift", "confidence"], ascending=[False, False]).head(limit)
-
-    rules_list = []
-    behavior_patterns = []
-
+    scored_rules = []
     for idx, row in filtered.iterrows():
         ant = sorted(list(row["antecedents"]))
         con = sorted(list(row["consequents"]))
-        conf_pct = round(float(row["confidence"]) * 100, 1)
-        lift_val = round(float(row["lift"]), 2)
-        supp_pct = round(float(row["support"]) * 100, 2)
+        ant_set = set(ant)
+        con_set = set(con)
+        all_items = ant_set | con_set
 
-        # Human-readable insight generation
-        insight_text = f"Readers exhibiting {', '.join(ant)} show a {conf_pct}% likelihood of {', '.join(con)} (Lift: {lift_val}x)"
+        # Determine which genres appear in this rule
+        rule_genres_lower = {i.lower() for i in all_items if i.lower() in KNOWN_MODEL_GENRES}
 
-        rule_entry = {
+        # When scoped to an author (and no explicit UI genre override), keep rules that either:
+        # 1) match the author's published genres, OR
+        # 2) are genre-agnostic reader/behavior rules (e.g. HighRating -> like, AdultReader -> HighRating)
+        if author_id and not genre:
+            if rule_genres_lower and not (rule_genres_lower & author_genres_lower):
+                continue
+
+        # Evaluate this rule directly against the author's MongoDB transactions
+        db_ant_count = sum(1 for s in tx_item_sets if ant_set.issubset(s))
+        db_both_count = sum(1 for s in tx_item_sets if (ant_set | con_set).issubset(s))
+        db_conf_pct = round((db_both_count / db_ant_count) * 100, 1) if db_ant_count > 0 else None
+        db_supp_pct = round((db_both_count / total_tx) * 100, 1) if total_tx > 0 else 0.0
+
+        model_conf_pct = round(float(row["confidence"]) * 100, 1)
+        model_lift = round(float(row["lift"]), 2)
+        model_supp_pct = round(float(row["support"]) * 100, 2)
+
+        who_phrase = _format_reader_group(ant, author_scoped=bool(author_id))
+        outcome_phrase = _format_outcome_phrase(con)
+        join_verb = "" if outcome_phrase.startswith("were ") else "also "
+
+        if db_ant_count > 0:
+            diff = round(db_conf_pct - model_conf_pct, 1)
+            if diff > 0:
+                comparison = f"{diff}% higher than the {model_conf_pct}% platform average"
+            elif diff < 0:
+                comparison = f"{abs(diff)}% lower than the {model_conf_pct}% platform average"
+            else:
+                comparison = f"matching the {model_conf_pct}% platform average"
+
+            strength_note = f" ({model_lift}x stronger than average reader behavior)" if model_lift >= 1.2 else ""
+            insight_text = (
+                f"{db_conf_pct}% of {who_phrase} ({db_both_count} of {db_ant_count}) "
+                f"{join_verb}{outcome_phrase} — {comparison}{strength_note}."
+            )
+        else:
+            insight_text = (
+                f"Across FreshInk, {model_conf_pct}% of {who_phrase} "
+                f"{join_verb}{outcome_phrase} ({model_lift}x stronger than average) — "
+                f"none of your readers have fallen into this group yet."
+            )
+
+        # Priority score puts rules actually observed in the author's MongoDB data first,
+        # prioritizing author-genre rules & higher lift
+        genre_overlap_bonus = 1 if (rule_genres_lower & author_genres_lower) else 0
+        observed_bonus = 2 if db_both_count > 0 else (1 if db_ant_count > 0 else 0)
+
+        scored_rules.append({
             "id": int(idx) + 1,
             "antecedents": ant,
             "consequents": con,
-            "support": supp_pct,
-            "confidence": conf_pct,
-            "lift": lift_val,
-            "insight": insight_text
-        }
-        rules_list.append(rule_entry)
+            "support": model_supp_pct,
+            "confidence": model_conf_pct,
+            "lift": model_lift,
+            "db_antecedent_count": db_ant_count,
+            "db_match_count": db_both_count,
+            "db_confidence": db_conf_pct,
+            "db_support": db_supp_pct,
+            "genre_matched": bool(genre_overlap_bonus),
+            "insight": insight_text,
+            "_sort_key": (observed_bonus, genre_overlap_bonus, model_lift, model_conf_pct),
+        })
 
-    # Top highlight patterns for the Writer Dashboard cards
-    # E.g. Romance vote patterns and Fantasy retention patterns
-    romance_rule = next((r for r in rules_list if "Romance" in r["antecedents"] and "like" in r["consequents"]), None)
-    fantasy_rule = next((r for r in rules_list if "Fantasy" in r["antecedents"] and "like" in r["consequents"]), None)
+    scored_rules.sort(key=lambda r: r["_sort_key"], reverse=True)
+    top_rules = []
+    for r in scored_rules[:limit]:
+        r_clean = {k: v for k, v in r.items() if k != "_sort_key"}
+        top_rules.append(r_clean)
 
-    behavior_patterns = [
-        {
-            "id": 1,
-            "description": f"{romance_rule['confidence']}% of Romance readers vote after finishing full chapters" if romance_rule else "84% of Romance readers vote after finishing full chapters",
-            "percentage": romance_rule["confidence"] if romance_rule else 84,
-            "lift": romance_rule["lift"] if romance_rule else 2.74,
-            "color": "#2dd4bf"
-        },
-        {
-            "id": 2,
-            "description": f"Fantasy readers show {fantasy_rule['confidence']}% loyalty with {fantasy_rule['lift']}x affinity" if fantasy_rule else "78% Fantasy reader loyalty on weekly chapter releases",
-            "percentage": fantasy_rule["confidence"] if fantasy_rule else 78,
-            "lift": fantasy_rule["lift"] if fantasy_rule else 1.16,
-            "color": "#a855f7"
-        }
-    ]
+    # Build real Behavior Patterns (Progress Bars) strictly from DB + matched rules (NO static defaults)
+    behavior_patterns = []
+    if total_tx > 0:
+        like_rate = round((likes_cnt / total_tx) * 100, 1)
+        read_rate = round((reads_cnt / total_tx) * 100, 1)
+
+        # Pick strongest observed behavioral rule in DB if available
+        observed_rules = [r for r in top_rules if r["db_antecedent_count"] > 0]
+        behavioral_observed_rules = [
+            r for r in observed_rules
+            if not ({c.lower() for c in r["consequents"]} & KNOWN_MODEL_GENRES)
+        ]
+        lead_rule = behavioral_observed_rules[0] if behavioral_observed_rules else (observed_rules[0] if observed_rules else None)
+        if lead_rule:
+            who_short = _format_reader_group(lead_rule["antecedents"], author_scoped=bool(author_id))
+            did_short = _format_outcome_phrase(lead_rule["consequents"])
+            join_verb = "" if did_short.startswith("were ") else "also "
+            lead_text = who_short[:1].upper() + who_short[1:]
+            bridge = "" if " who " in who_short else "who "
+            behavior_patterns.append({
+                "id": 1,
+                "description": (
+                    f"{lead_text} {bridge}{join_verb}{did_short} "
+                    f"({lead_rule['db_match_count']} of {lead_rule['db_antecedent_count']}, "
+                    f"vs {lead_rule['confidence']}% platform average)"
+                ),
+                "percentage": lead_rule["db_confidence"],
+                "lift": lead_rule["lift"],
+                "color": "#0f6b63",
+            })
+
+        # Demographic conversion or engagement depth pattern from MongoDB
+        if ya_cnt >= adult_cnt and ya_cnt > 0:
+            ya_share = round((ya_cnt / total_tx) * 100, 1)
+            ya_likes = sum(1 for s in tx_item_sets if "YoungAdultReader" in s and "like" in s)
+            behavior_patterns.append({
+                "id": 2,
+                "description": (
+                    f"Younger readers (25 and under) make up {ya_share}% of your readers "
+                    f"({ya_cnt} of {total_tx}, with {ya_likes} likes)"
+                ),
+                "percentage": ya_share,
+                "color": "#0d9488",
+            })
+        elif adult_cnt > 0:
+            adult_share = round((adult_cnt / total_tx) * 100, 1)
+            adult_likes = sum(1 for s in tx_item_sets if "AdultReader" in s and "like" in s)
+            behavior_patterns.append({
+                "id": 2,
+                "description": (
+                    f"Adult readers (26+) make up {adult_share}% of your readers "
+                    f"({adult_cnt} of {total_tx}, with {adult_likes} likes)"
+                ),
+                "percentage": adult_share,
+                "color": "#0d9488",
+            })
+
+        # Add High-Rating / Like conversion pattern from MongoDB if < 3 patterns
+        if high_ratings_cnt > 0:
+            hr_like = sum(1 for s in tx_item_sets if "HighRating" in s and "like" in s)
+            hr_like_pct = round((hr_like / high_ratings_cnt) * 100, 1)
+            behavior_patterns.append({
+                "id": 3,
+                "description": (
+                    f"Readers who rated your story 8+/10 and also liked it "
+                    f"({hr_like} of {high_ratings_cnt} high-rated readers)"
+                ),
+                "percentage": hr_like_pct,
+                "color": "#14b8a6",
+            })
+        elif len(behavior_patterns) < 2:
+            behavior_patterns.append({
+                "id": 3,
+                "description": (
+                    f"Reader engagement across your {len(books)} published story(s): "
+                    f"{reads_cnt} of {total_tx} read, {likes_cnt} of {total_tx} liked"
+                ),
+                "percentage": read_rate if read_rate > 0 else like_rate,
+                "color": "#14b8a6",
+            })
+    elif top_rules:
+        # Author has books but 0 interactions yet: show readable platform patterns for their book's genre
+        for i, r in enumerate(top_rules[:2]):
+            who_short = _format_reader_group(r["antecedents"], author_scoped=bool(author_id))
+            did_short = _format_outcome_phrase(r["consequents"])
+            join_verb = "" if did_short.startswith("were ") else "also "
+            behavior_patterns.append({
+                "id": i + 1,
+                "description": f"Platform trend for {book_titles_str or 'your genre'}: {who_short} {join_verb}{did_short}",
+                "percentage": r["confidence"],
+                "lift": r["lift"],
+                "color": "#0f6b63" if i == 0 else "#0d9488",
+            })
+
+    # Build Actionable Insights strictly from DB counts + Apriori rules (NO static fallback sentences)
+    actionable_insights = []
+    if total_tx > 0:
+        observed_with_match = [r for r in top_rules if r["db_match_count"] > 0]
+        behavioral_matches = [
+            r for r in observed_with_match
+            if not ({c.lower() for c in r["consequents"]} & KNOWN_MODEL_GENRES)
+        ]
+        prioritized_matches = behavioral_matches + [r for r in observed_with_match if r not in behavioral_matches]
+
+        # 1. Highlight strongest observed behavioral insight
+        if prioritized_matches:
+            actionable_insights.append(prioritized_matches[0]["insight"])
+
+        # 2. Identify view-only drop-off from actual reader activity
+        view_only = sum(1 for s in tx_item_sets if "view" in s and "read" not in s and "like" not in s)
+        if view_only > 0:
+            view_only_pct = round((view_only / total_tx) * 100, 1)
+            total_noun = "reader" if total_tx == 1 else "readers"
+            actionable_insights.append(
+                f"{view_only} of {total_tx} {total_noun} ({view_only_pct}%) who opened {book_titles_str} "
+                f"left after viewing without reading or liking — a stronger Chapter 1 opening can help keep them reading."
+            )
+
+        # 3. Genre / Demographic actionable signal for genres not in the model vocabulary (e.g. Mystery)
+        unseen_model_genres = [g for g in author_genres if g.lower() not in KNOWN_MODEL_GENRES]
+        unseen_tx = [s for s in tx_item_sets if any(g in s for g in unseen_model_genres)] if unseen_model_genres else []
+        unseen_hr_cnt = sum(1 for s in unseen_tx if "HighRating" in s)
+        if unseen_model_genres and unseen_hr_cnt > 0:
+            g_hr_like = sum(1 for s in unseen_tx if "HighRating" in s and "like" in s)
+            g_hr_pct = round((g_hr_like / unseen_hr_cnt) * 100, 1)
+            model_hr_rule = next(
+                (r for r in top_rules if r["antecedents"] == ["HighRating"] and r["consequents"] == ["like"]),
+                None,
+            )
+            baseline_note = (
+                f" — compared to the {model_hr_rule['confidence']}% platform average"
+                if model_hr_rule
+                else ""
+            )
+            actionable_insights.append(
+                f"Among readers who rated your {'/'.join(unseen_model_genres)} stories 8+/10, "
+                f"{g_hr_pct}% ({g_hr_like} of {unseen_hr_cnt}) also liked the story{baseline_note}."
+            )
+        elif len(prioritized_matches) > 1:
+            actionable_insights.append(prioritized_matches[1]["insight"])
+        elif len(top_rules) > len(observed_with_match):
+            untapped = next((r for r in top_rules if r["db_match_count"] == 0), None)
+            if untapped:
+                actionable_insights.append(untapped["insight"])
+    else:
+        # Author published book(s) but 0 reader interactions yet
+        actionable_insights.append(
+            f"{book_titles_str or 'Your published story'} does not have any reader activity yet. "
+            f"Once readers start opening, reading, liking, or rating your chapters, your live reader trends will appear here."
+        )
+        for r in top_rules[:2]:
+            actionable_insights.append(r["insight"])
 
     return {
+        "author_id": author_id,
+        "has_published_books": True,
+        "author_genres": author_genres,
+        "database_summary": db_summary,
         "total_rules": len(filtered),
-        "rules": rules_list,
-        "behavior_patterns": behavior_patterns
+        "rules": top_rules,
+        "behavior_patterns": behavior_patterns,
+        "actionable_insights": actionable_insights,
     }
+
+
+def get_association_rules(genre=None, min_confidence=0.0, min_lift=1.0, limit=20, rule_type="train"):
+    return analyze_author_insights(
+        author_id=None,
+        books=[],
+        transactions=[],
+        genre=genre,
+        min_confidence=min_confidence,
+        min_lift=min_lift,
+        limit=limit,
+        rule_type=rule_type,
+    )
 

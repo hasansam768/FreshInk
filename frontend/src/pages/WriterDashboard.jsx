@@ -87,15 +87,15 @@ export default function WriterDashboard({
               <Sparkles className="w-3 h-3" />
               <span>
                 {analytics?.modelSource === 'apriori_association_rules.pkl'
-                  ? 'Apriori Association Model Active'
-                  : 'MongoDB Analytics Active'}
+                  ? 'Live Reader Insights Active'
+                  : 'Reader Analytics Active'}
               </span>
             </div>
             <h1 className="text-2xl md:text-3xl font-bold text-[#0f2926]">
               Writer Studio, {currentUser?.user_id}
             </h1>
             <p className="text-xs md:text-sm text-[#3b5753]">
-              Monitor story performance, fair time-normalized scores, and reader patterns mined from MongoDB.
+              Track how readers discover, read, rate, and like your stories.
             </p>
           </div>
 
@@ -313,12 +313,12 @@ export default function WriterDashboard({
                   onClick={() => onNavigate('writer-insights')}
                   className="text-xs font-semibold text-[#0f6b63] hover:underline"
                 >
-                  All Rules →
+                  All Insights →
                 </button>
               </div>
 
               {actionableInsights.length === 0 ? (
-                <div className="text-xs text-[#5b7370]">No Apriori insights available.</div>
+                <div className="text-xs text-[#5b7370]">No reader insights available yet.</div>
               ) : (
                 <div className="space-y-2.5">
                   {actionableInsights.slice(0, 3).map((ins, i) => (

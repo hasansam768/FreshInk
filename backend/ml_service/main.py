@@ -19,7 +19,8 @@ from model_loader import (
     get_cluster_recommendations,
     get_book_scores,
     recommend_books_for_user,
-    get_association_rules
+    get_association_rules,
+    analyze_author_insights,
 )
 
 @asynccontextmanager
@@ -63,6 +64,29 @@ class PersonalizedRecommendationsRequest(BaseModel):
 
 class BookScoresRequest(BaseModel):
     book_ids: List[str] = Field(default_factory=list, description="Book IDs to retrieve model scores for")
+
+
+class AuthorTransaction(BaseModel):
+    user_id: Optional[str] = None
+    book_id: Optional[str] = None
+    items: List[str] = Field(default_factory=list)
+
+
+class AuthorBookInfo(BaseModel):
+    book_id: str
+    title: str
+    genre: str
+
+
+class AuthorInsightsRequest(BaseModel):
+    author_id: Optional[str] = None
+    books: List[AuthorBookInfo] = Field(default_factory=list)
+    transactions: List[AuthorTransaction] = Field(default_factory=list)
+    genre: Optional[str] = None
+    min_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    min_lift: float = Field(default=1.0, ge=0.0)
+    limit: int = Field(default=20, ge=1, le=100)
+    rule_type: str = Field(default="train", pattern="^(train|test)$")
 
 # ------------------------------------------------------------------
 # Health Endpoint
@@ -149,6 +173,28 @@ def cluster_peers(
 # ------------------------------------------------------------------
 # Model 2 Endpoints: Apriori Association Rules
 # ------------------------------------------------------------------
+@app.post("/analytics/author-insights")
+def author_insights(payload: AuthorInsightsRequest):
+    """
+    Analyzes an author's real MongoDB books and reader interactions against
+    apriori_association_rules.pkl to generate database-backed writer insights.
+    """
+    try:
+        results = analyze_author_insights(
+            author_id=payload.author_id,
+            books=[b.model_dump() for b in payload.books],
+            transactions=[t.model_dump() for t in payload.transactions],
+            genre=payload.genre,
+            min_confidence=payload.min_confidence,
+            min_lift=payload.min_lift,
+            limit=payload.limit,
+            rule_type=payload.rule_type,
+        )
+        return {"success": True, "data": results}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.get("/analytics/association-rules")
 def association_rules(
     genre: Optional[str] = Query(default=None, description="Filter rules by genre (e.g., 'Romance', 'Fantasy', 'Sci-Fi')"),

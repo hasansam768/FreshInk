@@ -479,10 +479,10 @@ export default function ProfilePage({
                 <div className="flex items-center justify-between">
                   <div>
                     <h2 className="text-base font-bold text-[#0f2926]">
-                      Apriori Audience Signals & Top Ranked Stories
+                      Reader Insights & Top Performing Stories
                     </h2>
                     <p className="text-xs text-[#5b7370]">
-                      Live behavioral insights from the ML service & catalog rankings.
+                      Live takeaways from your reader activity and story rankings.
                     </p>
                   </div>
                   <button
@@ -494,14 +494,20 @@ export default function ProfilePage({
                 </div>
 
                 <div className="space-y-3">
-                  {(writerStats?.actionableInsights || []).slice(0, 2).map((insight, i) => (
-                    <div
-                      key={i}
-                      className="p-3.5 rounded-xl bg-[#f4faf8] border border-[#dcebe6] text-xs text-[#0f2926]"
-                    >
-                      {String(insight).replace(/^"|"$/g, '')}
+                  {(writerStats?.actionableInsights || []).length === 0 ? (
+                    <div className="p-3.5 rounded-xl bg-[#f4faf8] border border-[#dcebe6] text-xs text-[#5b7370]">
+                      No insights available yet. Publish a story and gather reader activity to see how readers engage with your work.
                     </div>
-                  ))}
+                  ) : (
+                    (writerStats?.actionableInsights || []).slice(0, 2).map((insight, i) => (
+                      <div
+                        key={i}
+                        className="p-3.5 rounded-xl bg-[#f4faf8] border border-[#dcebe6] text-xs text-[#0f2926]"
+                      >
+                        {String(insight).replace(/^"|"$/g, '')}
+                      </div>
+                    ))
+                  )}
                 </div>
 
                 <div className="pt-2 space-y-2">
